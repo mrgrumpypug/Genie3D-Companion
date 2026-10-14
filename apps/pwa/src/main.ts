@@ -63,6 +63,13 @@ class CompanionApp {
         <section class="card" style="padding: 10px;">
           <div class="viewfinder-container">
             <video id="viewfinder" autoplay playsinline muted></video>
+            <div class="reticle-overlay">
+              <div class="reticle-corner tl"></div>
+              <div class="reticle-corner tr"></div>
+              <div class="reticle-corner bl"></div>
+              <div class="reticle-corner br"></div>
+              <div class="reticle-center"></div>
+            </div>
           </div>
           <div class="shutter-panel">
             <input type="file" id="file-input" accept="image/*" multiple style="display: none;" />
