@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GeniePairingPayload",
+  "type": "object",
+  "required": [
+    "v",
+    "sid",
+    "endpoint",
+    "fingerprint",
+    "exp"
+  ],
+  "properties": {
+    "v": {
+      "type": "integer",
+      "const": 1,
+      "description": "Protocol version"
+    },
+    "sid": {
+      "type": "string",
+      "description": "Short-lived pairing session identifier"
+    },
+    "endpoint": {
+      "type": "string",
+      "description": "Direct local bootstrap URL (e.g. http://192.168.1.50:8000)"
+    },
+    "fingerprint": {
+      "type": "string",
+      "description": "SHA-256 fingerprint of desktop public key"
+    },
+    "exp": {
+      "type": "integer",
+      "description": "Expiration UNIX epoch milliseconds"
+    },
+    "rendezvous": {
+      "type": "string",
+      "description": "Optional remote rendezvous URL"
+    }
+  }
+}

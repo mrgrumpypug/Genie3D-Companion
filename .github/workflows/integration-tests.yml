@@ -1,0 +1,26 @@
+name: Companion Integration Tests
+
+on:
+  push:
+    branches: [ main, ios, android, pwa ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  validate-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install Test Dependencies
+        run: pip install pyyaml jsonschema pytest
+
+      - name: Run Schema and Contract Validation
+        run: pytest tests/contract/

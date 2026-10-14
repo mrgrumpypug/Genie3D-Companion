@@ -1,0 +1,557 @@
+openapi: 3.1.0
+info:
+  title: Genie3D Companion API
+  version: 1.0.0
+  description: >
+    Official protocol specification for Genie3D Companion 2.0 communication
+    between mobile clients (iOS, Android, PWA) and the desktop Genie3D engine.
+servers:
+  - url: http://{host}:{port}/api/v1
+    description: Local LAN direct endpoint
+    variables:
+      host:
+        default: 127.0.0.1
+      port:
+        default: "8000"
+
+paths:
+  /pairing/start:
+    post:
+      summary: Start a pairing enrollment session
+      operationId: startPairing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairingStartRequest'
+      responses:
+        '200':
+          description: Pairing challenge initialized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairingStartResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /pairing/confirm:
+    post:
+      summary: Complete enrollment with device verification
+      operationId: confirmPairing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairingConfirmRequest'
+      responses:
+        '200':
+          description: Device paired successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairingConfirmResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /session/heartbeat:
+    get:
+      summary: Health check and connectivity state verification
+      operationId: getHeartbeat
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Desktop alive and authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeartbeatResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /projects:
+    get:
+      summary: List existing Genie3D projects
+      operationId: listProjects
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of desktop projects
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProjectSummary'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /capture-sessions:
+    post:
+      summary: Create a new capture session
+      operationId: createCaptureSession
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptureSessionCreateRequest'
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaptureSession'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /capture-sessions/{sessionId}/images:
+    post:
+      summary: Upload a single photo with metadata
+      operationId: uploadPhoto
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: x-genie-photo-id
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: x-genie-checksum-sha256
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: x-genie-pose
+          in: header
+          required: false
+          schema:
+            type: string
+        - name: x-genie-intrinsics
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Image stored and verified
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageUploadResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /transfers/{transferId}/chunk:
+    post:
+      summary: Resumable chunk upload
+      operationId: uploadChunk
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: transferId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Content-Range
+          in: header
+          required: true
+          schema:
+            type: string
+            example: "bytes 0-1048575/5242880"
+        - name: x-genie-chunk-sha256
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Chunk acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChunkAckResponse'
+
+  /transfers/{transferId}/complete:
+    post:
+      summary: Finalize transfer transaction and verify integrity
+      operationId: completeTransfer
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: transferId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferCompleteRequest'
+      responses:
+        '200':
+          description: Transfer finalized and imported to project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferCompleteResponse'
+
+  /jobs/{jobId}/status:
+    get:
+      summary: Get status of a reconstruction or import job
+      operationId: getJobStatus
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Job status info
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobStatusResponse'
+
+  /commands:
+    post:
+      summary: Execute authorized desktop control command
+      operationId: executeCommand
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandRequest'
+      responses:
+        '200':
+          description: Command acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandResponse'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    ErrorResponse:
+      description: Structured error message
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorModel'
+
+  schemas:
+    PairingStartRequest:
+      type: object
+      required:
+        - deviceId
+        - deviceName
+        - platform
+      properties:
+        deviceId:
+          type: string
+        deviceName:
+          type: string
+        platform:
+          type: string
+          enum: [ios, android, pwa]
+        clientPublicKey:
+          type: string
+
+    PairingStartResponse:
+      type: object
+      required:
+        - sessionId
+        - challenge
+        - desktopFingerprint
+        - expiresAtMs
+      properties:
+        sessionId:
+          type: string
+        challenge:
+          type: string
+        desktopFingerprint:
+          type: string
+        expiresAtMs:
+          type: integer
+          format: int64
+
+    PairingConfirmRequest:
+      type: object
+      required:
+        - sessionId
+        - signedChallenge
+      properties:
+        sessionId:
+          type: string
+        signedChallenge:
+          type: string
+        deviceCapabilities:
+          type: array
+          items:
+            type: string
+
+    PairingConfirmResponse:
+      type: object
+      required:
+        - accessToken
+        - deviceId
+        - desktopVersion
+      properties:
+        accessToken:
+          type: string
+        deviceId:
+          type: string
+        desktopVersion:
+          type: string
+
+    HeartbeatResponse:
+      type: object
+      required:
+        - status
+        - timestampMs
+        - activeProject
+        - memoryPressure
+      properties:
+        status:
+          type: string
+          enum: [idle, processing, busy]
+        timestampMs:
+          type: integer
+          format: int64
+        activeProject:
+          type: string
+          nullable: true
+        activeJobId:
+          type: string
+          nullable: true
+        memoryPressure:
+          type: string
+          enum: [normal, moderate, critical]
+
+    ProjectSummary:
+      type: object
+      required:
+        - id
+        - name
+        - updatedAt
+        - photoCount
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        updatedAt:
+          type: string
+        photoCount:
+          type: integer
+        thumbnailUrl:
+          type: string
+          nullable: true
+
+    CaptureSessionCreateRequest:
+      type: object
+      required:
+        - mode
+      properties:
+        mode:
+          type: string
+          enum: [manual, orbit_scan, turntable]
+        targetProjectId:
+          type: string
+        estimatedPhotos:
+          type: integer
+        sessionNotes:
+          type: string
+
+    CaptureSession:
+      type: object
+      required:
+        - id
+        - mode
+        - createdAt
+        - photoCount
+        - status
+      properties:
+        id:
+          type: string
+        mode:
+          type: string
+        targetProjectId:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        photoCount:
+          type: integer
+        status:
+          type: string
+          enum: [active, completed, imported]
+
+    ImageUploadResponse:
+      type: object
+      required:
+        - photoId
+        - sessionId
+        - checksumSha256
+        - bytesReceived
+        - status
+      properties:
+        photoId:
+          type: string
+        sessionId:
+          type: string
+        checksumSha256:
+          type: string
+        bytesReceived:
+          type: integer
+        status:
+          type: string
+          enum: [stored, pending_import]
+
+    ChunkAckResponse:
+      type: object
+      required:
+        - transferId
+        - nextExpectedOffset
+        - isComplete
+      properties:
+        transferId:
+          type: string
+        nextExpectedOffset:
+          type: integer
+        isComplete:
+          type: boolean
+
+    TransferCompleteRequest:
+      type: object
+      required:
+        - expectedSha256
+        - totalBytes
+        - filename
+        - sessionId
+      properties:
+        expectedSha256:
+          type: string
+        totalBytes:
+          type: integer
+        filename:
+          type: string
+        sessionId:
+          type: string
+        metadata:
+          type: object
+
+    TransferCompleteResponse:
+      type: object
+      required:
+        - transferId
+        - verified
+        - imported
+      properties:
+        transferId:
+          type: string
+        verified:
+          type: boolean
+        imported:
+          type: boolean
+        projectId:
+          type: string
+
+    JobStatusResponse:
+      type: object
+      required:
+        - jobId
+        - state
+        - progressPercent
+      properties:
+        jobId:
+          type: string
+        state:
+          type: string
+          enum: [queued, running, completed, failed, cancelled]
+        progressPercent:
+          type: number
+        stepName:
+          type: string
+        errorMessage:
+          type: string
+          nullable: true
+
+    CommandRequest:
+      type: object
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          enum: [pause_job, resume_job, cancel_job, ping]
+        parameters:
+          type: object
+
+    CommandResponse:
+      type: object
+      required:
+        - success
+        - message
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+
+    ErrorModel:
+      type: object
+      required:
+        - error
+        - message
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        details:
+          type: object

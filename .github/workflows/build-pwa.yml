@@ -1,0 +1,40 @@
+name: Build PWA Companion
+
+on:
+  push:
+    branches: [ main, pwa ]
+    paths:
+      - 'apps/pwa/**'
+      - '.github/workflows/build-pwa.yml'
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-pwa:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: apps/pwa/package.json
+
+      - name: Install Dependencies
+        working-directory: apps/pwa
+        run: npm install
+
+      - name: Build PWA
+        working-directory: apps/pwa
+        run: npm run build
+
+      - name: Upload Static Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Genie3DCompanion-PWA
+          path: apps/pwa/dist
+          retention-days: 14

@@ -1,0 +1,223 @@
+package com.genie3d.companion.network
+
+import android.os.Handler
+import android.os.Looper
+import com.genie3d.companion.data.*
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.asRequestBody
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+class NetworkService private constructor() {
+    companion object {
+        val shared = NetworkService()
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val gson = Gson()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val _connectionState = MutableStateFlow(ConnectionState.UNPAIRED)
+    val connectionState: StateFlow<ConnectionState> = _connectionState
+
+    private val _currentDesktop = MutableStateFlow<PairedDesktop?>(null)
+    val currentDesktop: StateFlow<PairedDesktop?> = _currentDesktop
+
+    private val _uploadQueue = MutableStateFlow<List<TransferItem>>(emptyList())
+    val uploadQueue: StateFlow<List<TransferItem>> = _uploadQueue
+
+    private var heartbeatRunnable: Runnable? = null
+    private var isUploading = false
+
+    fun setDesktop(desktop: PairedDesktop?) {
+        _currentDesktop.value = desktop
+        if (desktop != null) {
+            _connectionState.value = ConnectionState.PAIRED_OFFLINE
+            startConnection()
+        } else {
+            stopHeartbeat()
+            _connectionState.value = ConnectionState.UNPAIRED
+        }
+    }
+
+    fun startConnection() {
+        val desktop = _currentDesktop.value ?: return
+        _connectionState.value = ConnectionState.CONNECTING
+
+        val request = Request.Builder()
+            .url("${desktop.endpoint}/api/v1/session/heartbeat")
+            .header("Authorization", "Bearer ${desktop.token}")
+            .get()
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                _connectionState.value = ConnectionState.PAIRED_OFFLINE
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (response.isSuccessful) {
+                    _connectionState.value = ConnectionState.CONNECTED_LOCAL
+                    startHeartbeat()
+                    processNextQueueItem()
+                } else {
+                    _connectionState.value = ConnectionState.PAIRED_OFFLINE
+                }
+            }
+        })
+    }
+
+    private fun startHeartbeat() {
+        stopHeartbeat()
+        heartbeatRunnable = object : Runnable {
+            override fun run() {
+                val desktop = _currentDesktop.value ?: return
+                val request = Request.Builder()
+                    .url("${desktop.endpoint}/api/v1/session/heartbeat")
+                    .header("Authorization", "Bearer ${desktop.token}")
+                    .get()
+                    .build()
+
+                client.newCall(request).enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (_connectionState.value == ConnectionState.CONNECTED_LOCAL) {
+                            _connectionState.value = ConnectionState.RECONNECTING
+                        }
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        if (response.isSuccessful) {
+                            if (_connectionState.value == ConnectionState.RECONNECTING) {
+                                _connectionState.value = ConnectionState.CONNECTED_LOCAL
+                            }
+                        } else {
+                            _connectionState.value = ConnectionState.PAIRED_OFFLINE
+                        }
+                    }
+                })
+                mainHandler.postDelayed(this, 5000)
+            }
+        }
+        mainHandler.postDelayed(heartbeatRunnable!!, 5000)
+    }
+
+    private fun stopHeartbeat() {
+        heartbeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        heartbeatRunnable = null
+    }
+
+    fun enqueuePhoto(file: File, filename: String, metadata: CapturedFrameMetadata?) {
+        val sha256 = calculateSha256(file)
+        val item = TransferItem(
+            localFile = file,
+            filename = filename,
+            checksumSha256 = sha256,
+            metadata = metadata
+        )
+        val currentList = _uploadQueue.value.toMutableList()
+        currentList.add(item)
+        _uploadQueue.value = currentList
+        processNextQueueItem()
+    }
+
+    fun processNextQueueItem() {
+        if (isUploading) return
+        val desktop = _currentDesktop.value ?: return
+        if (!_connectionState.value.isConnected) return
+
+        val item = _uploadQueue.value.firstOrNull { it.status == TransferStatus.PENDING } ?: return
+        isUploading = true
+        item.status = TransferStatus.UPLOADING
+        triggerQueueUpdate()
+
+        val mediaType = "image/jpeg".toMediaTypeOrNull()
+        val body = item.localFile.asRequestBody(mediaType)
+
+        val request = Request.Builder()
+            .url("${desktop.endpoint}/api/v1/capture-sessions/default/images")
+            .header("Authorization", "Bearer ${desktop.token}")
+            .header("x-genie-photo-id", item.id)
+            .header("x-genie-filename", item.filename)
+            .header("x-genie-checksum-sha256", item.checksumSha256)
+            .post(body)
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                item.status = TransferStatus.FAILED
+                item.errorMessage = e.message
+                isUploading = false
+                triggerQueueUpdate()
+                processNextQueueItem()
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (response.isSuccessful) {
+                    item.status = TransferStatus.UPLOADED_AND_VERIFIED
+                    item.progress = 1.0f
+                } else {
+                    item.status = TransferStatus.FAILED
+                    item.errorMessage = "Desktop error: ${response.code}"
+                }
+                isUploading = false
+                triggerQueueUpdate()
+                processNextQueueItem()
+            }
+        })
+    }
+
+    private fun triggerQueueUpdate() {
+        _uploadQueue.value = ArrayList(_uploadQueue.value)
+    }
+
+    fun calculateSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { fis ->
+            val buffer = ByteArray(8192)
+            var bytesRead: Int
+            while (fis.read(buffer).also { bytesRead = it } != -1) {
+                digest.update(buffer, 0, bytesRead)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun fetchProjects(onSuccess: (List<ProjectSummary>) -> Unit, onError: (String) -> Unit) {
+        val desktop = _currentDesktop.value ?: return
+        val request = Request.Builder()
+            .url("${desktop.endpoint}/api/v1/projects")
+            .header("Authorization", "Bearer ${desktop.token}")
+            .get()
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                onError(e.message ?: "Failed to fetch projects")
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (response.isSuccessful) {
+                    val body = response.body?.string() ?: "[]"
+                    val type = object : TypeToken<List<ProjectSummary>>() {}.type
+                    val list: List<ProjectSummary> = gson.fromJson(body, type)
+                    onSuccess(list)
+                } else {
+                    onError("Failed with status ${response.code}")
+                }
+            }
+        })
+    }
+}

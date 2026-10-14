@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GenieCaptureSessionManifest",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "sessionId",
+    "mode",
+    "device",
+    "createdAt",
+    "frames"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "sessionId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["manual", "orbit_scan", "turntable"]
+    },
+    "targetProjectId": {
+      "type": ["string", "null"]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "device": {
+      "type": "object",
+      "required": ["model", "platform", "osVersion"],
+      "properties": {
+        "model": { "type": "string" },
+        "platform": { "type": "string", "enum": ["ios", "android", "web"] },
+        "osVersion": { "type": "string" },
+        "hasLiDAR": { "type": "boolean" },
+        "cameraName": { "type": "string" }
+      }
+    },
+    "coordinateSystem": {
+      "type": "string",
+      "enum": ["right_handed_y_up", "right_handed_z_up", "left_handed_y_up"],
+      "default": "right_handed_y_up"
+    },
+    "frames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "frameId",
+          "filename",
+          "timestampMs",
+          "checksumSha256",
+          "resolution"
+        ],
+        "properties": {
+          "frameId": { "type": "string" },
+          "filename": { "type": "string" },
+          "timestampMs": { "type": "integer" },
+          "checksumSha256": { "type": "string" },
+          "resolution": {
+            "type": "object",
+            "required": ["width", "height"],
+            "properties": {
+              "width": { "type": "integer" },
+              "height": { "type": "integer" }
+            }
+          },
+          "pose": {
+            "type": "object",
+            "description": "Camera pose matrix or translation + quaternion in world coordinates",
+            "required": ["position", "orientation", "isEstimated"],
+            "properties": {
+              "position": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "orientation": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 4,
+                "maxItems": 4,
+                "description": "Quaternion [x, y, z, w]"
+              },
+              "isEstimated": { "type": "boolean" },
+              "trackingConfidence": {
+                "type": "string",
+                "enum": ["high", "limited", "not_available"]
+              }
+            }
+          },
+          "intrinsics": {
+            "type": "object",
+            "properties": {
+              "focalLengthX": { "type": "number" },
+              "focalLengthY": { "type": "number" },
+              "principalPointX": { "type": "number" },
+              "principalPointY": { "type": "number" },
+              "skew": { "type": "number" }
+            }
+          },
+          "quality": {
+            "type": "object",
+            "properties": {
+              "laplacianVariance": { "type": "number" },
+              "isBlurry": { "type": "boolean" },
+              "meanLuminance": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,57 @@
+name: Build iOS Companion
+
+on:
+  push:
+    branches: [ main, ios ]
+    paths:
+      - 'apps/ios/**'
+      - '.github/workflows/build-ios.yml'
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-14
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -switch /Applications/Xcode_15.4.app/Contents/Developer
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: apps/ios
+        run: xcodegen generate
+
+      - name: Build Unsigned Device App
+        working-directory: apps/ios
+        run: |
+          xcodebuild build \
+            -project Genie3DCompanion.xcodeproj \
+            -scheme Genie3DCompanion \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            BUILD_DIR="build"
+
+      - name: Package IPA for Sideloadly
+        working-directory: apps/ios
+        run: |
+          mkdir -p Payload
+          cp -r build/Release-iphoneos/Genie3DCompanion.app Payload/
+          zip -r Genie3DCompanion-unsigned.ipa Payload
+          rm -rf Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Genie3DCompanion-iOS-unsigned
+          path: apps/ios/Genie3DCompanion-unsigned.ipa
+          retention-days: 14
