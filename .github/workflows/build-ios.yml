@@ -45,7 +45,14 @@ jobs:
         working-directory: apps/ios
         run: |
           mkdir -p Payload
-          cp -r build/Release-iphoneos/Genie3DCompanion.app Payload/
+          APP_PATH=$(find build -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: No .app bundle found in build directory"
+            ls -laR build
+            exit 1
+          fi
+          echo "Found app at: $APP_PATH"
+          cp -r "$APP_PATH" Payload/
           zip -r Genie3DCompanion-unsigned.ipa Payload
           rm -rf Payload
 
