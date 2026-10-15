@@ -25,7 +25,9 @@ jobs:
 
       - name: Generate Xcode Project
         working-directory: apps/ios
-        run: xcodegen generate
+        run: |
+          xcodegen generate
+          sed -i '' 's/objectVersion = [0-9]*/objectVersion = 56/g' Genie3DCompanion.xcodeproj/project.pbxproj
 
       - name: Build Unsigned Device App
         working-directory: apps/ios
