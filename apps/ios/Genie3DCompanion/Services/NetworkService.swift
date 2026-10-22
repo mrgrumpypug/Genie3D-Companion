@@ -198,12 +198,15 @@ public final class NetworkService: ObservableObject {
                 var transfer: String?
                 do { transfer = try await RemotePairingClient.upload(data: Data(contentsOf: item.localFileURL), name: item.filename) }
                 catch { failure = error.localizedDescription }
+                let completedTransfer = transfer
+                let completedFailure = failure
                 await MainActor.run {
+                    guard self.currentDesktop?.deviceId == desktop.deviceId else { return }
                     guard let i = self.uploadQueue.firstIndex(where: { $0.id == item.id }) else { return }
-                    if let transfer = transfer { self.verifiedTransfers[item.id] = transfer }
-                    self.uploadQueue[i].status = failure == nil ? .uploadedAndVerified : .failed
-                    self.uploadQueue[i].progress = failure == nil ? 1.0 : 0
-                    self.uploadQueue[i].errorMessage = failure
+                    if let transfer = completedTransfer { self.verifiedTransfers[item.id] = transfer }
+                    self.uploadQueue[i].status = completedFailure == nil ? .uploadedAndVerified : .failed
+                    self.uploadQueue[i].progress = completedFailure == nil ? 1.0 : 0
+                    self.uploadQueue[i].errorMessage = completedFailure
                     self.processNextQueueItem()
                 }
             }
