@@ -24,6 +24,7 @@ public struct CaptureView: View {
     @State private var capturedCount: Int = 0
     @State private var selectedPass: String = "Eye Level"
     @State private var showFlash: Bool = false
+    @State private var scanCoordinator: Coordinator?
     
     public init() {}
     
@@ -147,6 +148,8 @@ public struct CaptureView: View {
         }
         .onDisappear {
             arSession.pause()
+            tracker.delegate = nil
+            scanCoordinator = nil
         }
     }
     
@@ -155,7 +158,9 @@ public struct CaptureView: View {
         configuration.worldAlignment = .gravity
         configuration.isAutoFocusEnabled = true
         arSession.delegate = tracker
-        tracker.delegate = Coordinator(parent: self)
+        let coordinator = Coordinator(parent: self)
+        scanCoordinator = coordinator
+        tracker.delegate = coordinator
         arSession.run(configuration, options: [.resetTracking, .removeExistingAnchors])
     }
     
