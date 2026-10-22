@@ -13,6 +13,9 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "2.0.0-alpha"
+        val pairingUrl = providers.gradleProperty("geniePairingServiceUrl").orElse("").get()
+        require(!pairingUrl.contains('"') && !pairingUrl.contains('\\') && !pairingUrl.contains('\n'))
+        buildConfigField("String", "PAIRING_SERVICE_URL", "\"$pairingUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -41,6 +44,7 @@ android {
         jvmTarget = "17"
     }
     buildFeatures {
+        buildConfig = true
         compose = true
     }
     composeOptions {

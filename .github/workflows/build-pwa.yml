@@ -5,10 +5,17 @@ on:
     branches: [ main, pwa ]
     paths:
       - 'apps/pwa/**'
+      - 'packages/pairing-client/**'
+      - 'packages/design-tokens/**'
       - '.github/workflows/build-pwa.yml'
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
 
 jobs:
   build-pwa:
@@ -30,6 +37,8 @@ jobs:
 
       - name: Build PWA
         working-directory: apps/pwa
+        env:
+          VITE_GENIE_PAIRING_URL: ${{ vars.GENIE_PAIRING_SERVICE_URL }}
         run: npm run build
 
       - name: Upload Static Build Artifact
@@ -38,3 +47,23 @@ jobs:
           name: Genie3DCompanion-PWA
           path: apps/pwa/dist
           retention-days: 14
+
+      # Static build artifacts remain available even when the private repository plan
+      # does not support Pages. Enable this variable after Pages is provisioned.
+      - name: Upload Pages Artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.GENIE_PAGES_ENABLED == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/pwa/dist
+
+  deploy-pages:
+    needs: build-pwa
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.GENIE_PAGES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

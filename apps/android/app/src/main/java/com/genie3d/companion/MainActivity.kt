@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.genie3d.companion.network.NetworkService
+import com.genie3d.companion.network.RemotePairingClient
 import com.genie3d.companion.storage.KeystoreHelper
 import com.genie3d.companion.ui.GenieCompanionApp
 import com.genie3d.companion.ui.theme.Genie3DTheme
@@ -21,9 +22,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RemotePairingClient.initialize(this)
 
         // Initialize saved desktop if present
         val keystoreHelper = KeystoreHelper(this)
+        NetworkService.shared.configurePersistence(keystoreHelper)
         keystoreHelper.loadDesktop()?.let { desktop ->
             NetworkService.shared.setDesktop(desktop)
         }

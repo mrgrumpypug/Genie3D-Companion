@@ -1,4 +1,5 @@
 import { PairedDeviceRecord, ProjectInfo } from '../types';
+import { uploadRemote, remoteCommand, getDeviceRoute } from '../../../../packages/pairing-client/client';
 
 export class ApiService {
   static async calculateSha256(file: File): Promise<string> {
@@ -10,6 +11,10 @@ export class ApiService {
 
   static async verifyHeartbeat(device: PairedDeviceRecord): Promise<boolean> {
     try {
+      if (device.remote) {
+        const res = await remoteCommand(device.remote, { type: 'ping' });
+        return res?.connected === true;
+      }
       const response = await fetch(`${device.desktopEndpoint}/api/v1/session/heartbeat`, {
         method: 'GET',
         headers: {
@@ -22,7 +27,21 @@ export class ApiService {
     }
   }
 
+  static getConnectionRoute(device: PairedDeviceRecord): string {
+    if (device.remote) {
+      return getDeviceRoute(device.remote.deviceId);
+    }
+    return 'direct_lan';
+  }
+
   static async fetchProjects(device: PairedDeviceRecord): Promise<ProjectInfo[]> {
+    if (device.remote) {
+      try {
+        const res = await remoteCommand(device.remote, { type: 'list_projects' });
+        if (Array.isArray(res?.projects)) return res.projects;
+      } catch {}
+      return [];
+    }
     const response = await fetch(`${device.desktopEndpoint}/api/v1/projects`, {
       headers: {
         'Authorization': `Bearer ${device.accessToken}`,
@@ -34,6 +53,20 @@ export class ApiService {
     return response.json();
   }
 
+  static async startRemoteGeneration(device: PairedDeviceRecord, transfers: string[]): Promise<any> {
+    if (device.remote) {
+      return await remoteCommand(device.remote, { type: 'start_generation', transfers });
+    }
+    throw new Error('Remote generation requires secure Companion 2.0 pairing.');
+  }
+
+  static async fetchJobStatus(device: PairedDeviceRecord, jobId?: string): Promise<any> {
+    if (device.remote) {
+      return await remoteCommand(device.remote, { type: 'job_status', jobId });
+    }
+    throw new Error('Remote job status requires secure Companion 2.0 pairing.');
+  }
+
   static async uploadImage(
     device: PairedDeviceRecord,
     sessionId: string,
@@ -41,6 +74,10 @@ export class ApiService {
     sha256: string,
     onProgress?: (percent: number) => void
   ): Promise<{ photoId: string; status: string }> {
+    if (device.remote) {
+      const receipt = await uploadRemote(device.remote, file, onProgress);
+      return { photoId: receipt.transfer, status: 'stored' };
+    }
     const url = `${device.desktopEndpoint}/api/v1/capture-sessions/${sessionId}/images`;
     
     return new Promise((resolve, reject) => {

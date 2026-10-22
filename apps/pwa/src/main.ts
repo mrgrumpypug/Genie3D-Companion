@@ -1,7 +1,12 @@
+import tokens from '../../../packages/design-tokens/tokens.json';
 import { StorageService } from './services/storage';
 import { ConnectionStateMachine } from './services/stateMachine';
 import { ApiService } from './services/api';
 import { CaptureQueueItem, ProjectInfo } from './types';
+import { requestPairing } from '../../../packages/pairing-client/client';
+
+const pairingService = (import.meta as ImportMeta & { env: Record<string, string> }).env.VITE_GENIE_PAIRING_URL || '';
+const escapeText = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
 class CompanionApp {
   private stateMachine: ConnectionStateMachine;
@@ -10,13 +15,21 @@ class CompanionApp {
   private projects: ProjectInfo[] = [];
   private selectedProjectId: string | null = null;
   private isProcessingQueue = false;
+  private activeJobId: string | null = null;
+  private jobPollingTimer: number | null = null;
 
   constructor() {
     const savedDevice = StorageService.getPairedDevice();
     this.stateMachine = new ConnectionStateMachine(savedDevice);
     this.selectedProjectId = StorageService.getSelectedProject();
+    const css = document.documentElement.style;
+    for (const [key, value] of Object.entries(tokens.colors.background)) css.setProperty(`--bg-${key}`, value);
+    for (const [key, value] of Object.entries(tokens.colors.text)) css.setProperty(`--text-${key}`, value);
+    css.setProperty('--font-main', tokens.typography.fontFamily);
     this.initUI();
     this.setupListeners();
+    const code = new URLSearchParams(location.hash.slice(1)).get('code');
+    if (code) { history.replaceState(null, '', location.pathname + location.search); this.showCodePairing(code); }
   }
 
   private initUI(): void {
@@ -39,7 +52,7 @@ class CompanionApp {
         </div>
       </header>
 
-      <main>
+      <main><div data-screen="home">
         <section class="card" id="connection-card">
           <div class="card-title">
             <span>Desktop Connection</span>
@@ -50,6 +63,9 @@ class CompanionApp {
           </div>
         </section>
 
+        <section class="card scan-card"><div class="scan-symbol" aria-hidden="true">⌖</div><h2>Genie Scan 2.0</h2><p>Capture photos or choose multiple images for your desktop. AR orbit tracking is available in the iOS app.</p><button class="btn-primary" id="btn-open-capture">Start Capture</button></section>
+        <section class="card"><div class="card-title">TRANSFER QUEUE</div><p id="home-queue">0 pending</p><button class="btn-secondary" id="btn-open-transfers">View Queue</button></section>
+        </div><div data-screen="projects" hidden>
         <section class="card">
           <div class="card-title">
             <span>Target Project</span>
@@ -60,9 +76,11 @@ class CompanionApp {
           </select>
         </section>
 
+        <p class="screen-note">Secure remote transfers use desktop intake. Project assignment is managed on the desktop.</p>
+        </div><div data-screen="capture" hidden>
         <section class="card" style="padding: 10px;">
           <div class="viewfinder-container">
-            <video id="viewfinder" autoplay playsinline muted></video>
+            <p id="camera-feedback" role="status">Open the camera or choose photos from your gallery.</p><video id="viewfinder" autoplay playsinline muted></video>
             <div class="reticle-overlay">
               <div class="reticle-corner tl"></div>
               <div class="reticle-corner tr"></div>
@@ -72,43 +90,50 @@ class CompanionApp {
             </div>
           </div>
           <div class="shutter-panel">
-            <input type="file" id="file-input" accept="image/*" multiple style="display: none;" />
+            <input type="file" id="file-input" accept="image/*,.heic,.heif" multiple style="display: none;" />
             <button class="btn-secondary" id="btn-gallery">Gallery</button>
             <button class="btn-shutter" id="btn-shutter" aria-label="Take Photo"></button>
             <button class="btn-secondary" id="btn-camera-toggle">Flip</button>
           </div>
         </section>
 
+        <button class="btn-secondary" id="btn-capture-queue">View Transfers</button></div><div data-screen="transfers" hidden>
         <section class="card">
           <div class="card-title">
             <span>Upload Queue</span>
             <span id="queue-badge" style="font-size: 0.8rem; color: var(--accent);">0 pending</span>
           </div>
-          <div class="queue-list" id="queue-list">
+<button class="btn-secondary" id="btn-retry-failed">Retry Failed</button><button class="btn-secondary" id="btn-new-batch">New Batch</button><div class="queue-list" id="queue-list">
             <div style="font-size: 0.85rem; color: var(--text-muted); text-align: center; padding: 12px;">
               No photos in transfer queue
             </div>
           </div>
         </section>
-      </main>
 
-      <nav>
-        <button class="nav-item active">
-          <span>📷</span>
-          <span>Capture</span>
-        </button>
-        <button class="nav-item" id="nav-projects">
-          <span>📁</span>
-          <span>Projects</span>
-        </button>
-        <button class="nav-item" id="nav-settings">
-          <span>⚙️</span>
-          <span>Settings</span>
-        </button>
+        <section class="card" id="generation-section" style="display: none;">
+          <div class="card-title">
+            <span>Remote 3D Reconstruction</span>
+          </div>
+          <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0 0 10px;">
+            Photos delivered to desktop intake. Trigger 3D mesh generation remotely:
+          </p>
+          <button class="btn-primary" id="btn-start-generation" style="width: 100%; padding: 12px; font-weight: 700; border-radius: 8px; background: linear-gradient(100deg, #287fe7, #6b55e8); color: white; border: 0; cursor: pointer;">
+            Generate 3D Model on Desktop
+          </button>
+          <div id="generation-status" style="display: none; margin-top: 10px; font-size: 0.85rem; padding: 10px; border-radius: 6px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3);">
+            <div id="generation-step" style="font-weight: 600; color: #93c5fd;">Starting generation on desktop...</div>
+            <div class="queue-progress" style="margin-top: 8px;">
+              <div class="queue-progress-bar" id="generation-bar" style="width: 0%;"></div>
+            </div>
+          </div>
+        </section>
+        </div><div data-screen="settings" hidden><section class="card"><div class="card-title">DESKTOP CONNECTION</div><p>Enter the desktop pairing code. Compare the verification number on both devices.</p><button class="btn-primary" id="btn-settings-pair">Pair Desktop</button><button class="btn-secondary" id="btn-reconnect">Reconnect</button><button class="btn-secondary" id="btn-forget">Forget Desktop</button></section></div></main>
+
+      <nav aria-label="Companion tabs">
+        ${(['home', 'capture', 'projects', 'transfers', 'settings'] as const).map((tab, index) => `<button class="nav-item ${index === 0 ? 'active' : ''}" data-tab="${tab}" aria-current="${index === 0 ? 'page' : 'false'}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="${['M3 10 12 3l9 7v11h-6v-7H9v7H3Z', 'M3 7h4l2-3h6l2 3h4v14H3ZM16 14a4 4 0 1 1-8 0 4 4 0 0 1 8 0', 'M3 5h7l2 3h9v13H3Z', 'M3 4h18v16H3ZM3 14h5l2 3h4l2-3h5', 'M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M6 18l2-2m8-8 2-2M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0'][index]}"/></svg><span>${tab[0].toUpperCase() + tab.slice(1)}</span></button>`).join('')}
       </nav>
     `;
 
-    this.startCamera();
     this.bindEvents();
   }
 
@@ -126,30 +151,105 @@ class CompanionApp {
         audio: false,
       });
       video.srcObject = this.currentStream;
+      const feedback = document.getElementById('camera-feedback');
+      if (feedback) feedback.hidden = true;
     } catch {
-      console.warn('Camera preview unavailable; manual gallery file import remains supported.');
+      const feedback = document.getElementById('camera-feedback');
+      if (feedback) { feedback.hidden = false; feedback.textContent = 'Camera unavailable. Allow camera access or choose photos from Gallery.'; }
+    }
+  }
+
+  private async normalizeImage(file: File): Promise<File> {
+    const name = file.name || 'photo.jpg';
+    const isHeic = /\.heic$/i.test(name) || /\.heif$/i.test(name) || file.type === 'image/heic' || file.type === 'image/heif';
+    if (!isHeic && ['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      return file;
+    }
+    try {
+      let source: any;
+      if (typeof createImageBitmap !== 'undefined') {
+        try {
+          source = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        } catch {
+          source = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = reject;
+            img.src = URL.createObjectURL(file);
+          });
+        }
+      } else {
+        source = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = URL.createObjectURL(file);
+        });
+      }
+      const maxEdge = 2400;
+      const w = source.width || source.naturalWidth;
+      const h = source.height || source.naturalHeight;
+      const scale = Math.min(1, maxEdge / Math.max(w, h));
+      const width = Math.max(1, Math.round(w * scale));
+      const height = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return file;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(source, 0, 0, width, height);
+      if (typeof source.close === 'function') source.close();
+
+      const blob = await new Promise<Blob | null>(res => canvas.toBlob(res, 'image/jpeg', 0.92));
+      if (!blob) return file;
+      const safeName = name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-') + '.jpg';
+      return new File([blob], safeName, { type: 'image/jpeg', lastModified: Date.now() });
+    } catch {
+      return file;
     }
   }
 
   private bindEvents(): void {
+    document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => button.addEventListener('click', () => this.showTab(button.dataset.tab!)));
+    document.getElementById('btn-open-capture')?.addEventListener('click', () => this.showTab('capture'));
+    for (const id of ['btn-open-transfers', 'btn-capture-queue']) document.getElementById(id)?.addEventListener('click', () => this.showTab('transfers'));
+    document.getElementById('btn-settings-pair')?.addEventListener('click', () => this.showCodePairing());
+    document.getElementById('btn-reconnect')?.addEventListener('click', () => this.stateMachine.connect());
+    document.getElementById('btn-forget')?.addEventListener('click', () => { StorageService.clearPairedDevice(); location.reload(); });
+    document.getElementById('btn-retry-failed')?.addEventListener('click', () => { for (const item of this.queue) if (item.status === 'failed') { item.status = 'pending'; item.errorMessage = undefined; } this.renderQueue(); void this.processQueue(); });
+    document.getElementById('btn-new-batch')?.addEventListener('click', () => { if (this.isProcessingQueue || this.jobPollingTimer) return; for (const item of this.queue) URL.revokeObjectURL(item.previewUrl); this.queue = []; this.renderQueue(); });
+    let facing: 'environment' | 'user' = 'environment';
+    document.getElementById('btn-camera-toggle')?.addEventListener('click', () => { facing = facing === 'environment' ? 'user' : 'environment'; void this.startCamera(facing); });
     const btnShutter = document.getElementById('btn-shutter');
     const btnGallery = document.getElementById('btn-gallery');
     const fileInput = document.getElementById('file-input') as HTMLInputElement;
     const btnPair = document.getElementById('btn-pair-toggle');
+    const btnStartGen = document.getElementById('btn-start-generation');
 
     btnShutter?.addEventListener('click', () => this.captureFrame());
     btnGallery?.addEventListener('click', () => fileInput?.click());
     fileInput?.addEventListener('change', (e) => {
       const target = e.target as HTMLInputElement;
       if (target.files) {
-        Array.from(target.files).forEach(f => this.enqueueFile(f));
+        void (async () => { for (const file of Array.from(target.files || [])) { try { await this.enqueueFile(file); } catch (error) { alert(String(error)); break; } } target.value = ''; })();
       }
     });
 
     btnPair?.addEventListener('click', () => {
-      const code = prompt('Enter Genie3D Pairing URL or JSON:');
-      if (code) this.handlePairingInput(code);
+      this.showCodePairing();
     });
+
+    btnStartGen?.addEventListener('click', () => void this.triggerRemoteGeneration());
+  }
+
+  private showTab(tab: string): void {
+    document.querySelectorAll<HTMLElement>('[data-screen]').forEach(screen => { screen.hidden = screen.dataset.screen !== tab; });
+    document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => { const active = button.dataset.tab === tab; button.classList.toggle('active', active); button.setAttribute('aria-current', active ? 'page' : 'false'); });
+    if (tab === 'capture') void this.startCamera();
+    else { this.currentStream?.getTracks().forEach(track => track.stop()); this.currentStream = null; }
+    if (tab === 'projects') void this.refreshProjects();
   }
 
   private setupListeners(): void {
@@ -160,17 +260,20 @@ class CompanionApp {
       if (!dot || !text || !details) return;
 
       dot.className = 'status-dot';
+      const dev = this.stateMachine.getDevice();
       switch (status) {
         case 'connected_local':
           dot.classList.add('online');
-          text.textContent = 'Connected Local';
-          details.textContent = `Connected to ${this.stateMachine.getDevice()?.desktopEndpoint}`;
+          text.textContent = 'Connected · Local Wi-Fi';
+          details.textContent = `Direct LAN to ${dev?.desktopEndpoint}`;
           this.refreshProjects();
           this.processQueue();
           break;
         case 'connected_remote':
           dot.classList.add('online');
-          text.textContent = 'Connected Remote';
+          const route = dev ? ApiService.getConnectionRoute(dev) : 'direct_p2p';
+          text.textContent = route === 'direct_p2p' ? 'Connected · Direct P2P' : route === 'direct_lan' ? 'Connected · Local' : 'Connected Remote';
+          details.textContent = route === 'signaling_only' ? 'Encrypted session verified · HTTPS relay' : route === 'relayed' ? 'Encrypted session verified · WebRTC relay' : 'Encrypted session verified · Direct WebRTC';
           this.processQueue();
           break;
         case 'connecting':
@@ -185,7 +288,7 @@ class CompanionApp {
           break;
         case 'paired_offline':
           text.textContent = 'Paired / Offline';
-          details.textContent = `Paired with ${this.stateMachine.getDevice()?.desktopEndpoint} (Offline)`;
+          details.textContent = `Paired with desktop (Offline)`;
           break;
         case 'connection_failed':
           dot.classList.add('error');
@@ -201,6 +304,38 @@ class CompanionApp {
     if (this.stateMachine.getDevice()) {
       this.stateMachine.connect();
     }
+  }
+
+  private showCodePairing(initialCode = ''): void {
+    if (document.getElementById('code-pairing')) return;
+    const dialog = document.createElement('dialog'); dialog.id = 'code-pairing';
+    const cancellation = new AbortController();
+    dialog.style.cssText = 'max-width:360px;width:calc(100% - 48px);background:#111827;color:white;border:1px solid #374151;border-radius:22px;padding:24px;text-align:center';
+    dialog.innerHTML = `<form><h2>Pair with Genie 3D</h2><p>Enter the code shown below the desktop QR.</p><label for="pair-code">Pairing code</label><input id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" required pattern="[A-Za-z2-9 -]{8,9}" style="width:100%;box-sizing:border-box;text-align:center;text-transform:uppercase;font-size:28px;font-weight:800;letter-spacing:.1em;margin:16px 0" /><p id="pair-feedback" role="status" aria-live="polite"></p><button type="submit">Pair</button> <button type="button" id="pair-cancel">Close</button><details style="margin-top:18px"><summary>Existing local pairing link</summary><label for="pair-local">Connection link or JSON</label><input id="pair-local" /><button type="button" id="pair-local-connect">Connect locally</button></details></form>`;
+    const input = dialog.querySelector<HTMLInputElement>('#pair-code')!; input.value = initialCode;
+    const feedback = dialog.querySelector<HTMLParagraphElement>('#pair-feedback')!;
+    const submit = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    dialog.querySelector('#pair-cancel')!.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => { cancellation.abort(); dialog.remove(); });
+    dialog.querySelector('#pair-local-connect')!.addEventListener('click', () => {
+      const value = dialog.querySelector<HTMLInputElement>('#pair-local')!.value;
+      if (value) { this.handlePairingInput(value); dialog.close(); }
+    });
+    dialog.querySelector('form')!.addEventListener('submit', async event => {
+      event.preventDefault();
+      submit.disabled = true; input.disabled = true;
+      try {
+        if (!pairingService) throw new Error('The pairing service has not been configured for this build. Existing local pairing remains available below.');
+        const remote = await requestPairing(pairingService, input.value, 'Companion Web', number => {
+          feedback.textContent = `Check ${number} matches the desktop, then approve there.`;
+        }, cancellation.signal);
+        const record = { deviceId: remote.deviceId, deviceName: remote.name, desktopEndpoint: remote.service,
+          desktopFingerprint: remote.desktopPublicKey, accessToken: remote.deviceToken, pairedAt: Date.now(), remote };
+        StorageService.savePairedDevice(record); this.stateMachine.setPairedDevice(record); dialog.close();
+      } catch (error) { feedback.textContent = error instanceof Error ? error.message : 'Pairing failed.'; }
+      finally { submit.disabled = false; input.disabled = false; }
+    });
+    document.body.append(dialog); dialog.showModal(); input.focus();
   }
 
   private handlePairingInput(input: string): void {
@@ -244,11 +379,9 @@ class CompanionApp {
       if (badge) badge.textContent = `${this.projects.length} project(s)`;
       if (select) {
         select.innerHTML = '<option value="">Default Intake</option>' +
-          this.projects.map(p => `<option value="${p.id}">${p.name} (${p.photoCount} photos)</option>`).join('');
+          this.projects.map(p => `<option value="${escapeText(p.id)}">${escapeText(p.name)} (${p.photoCount} photos)</option>`).join('');
       }
-    } catch {
-      // Endpoint might not have projects yet
-    }
+    } catch {}
   }
 
   private captureFrame(): void {
@@ -266,17 +399,19 @@ class CompanionApp {
       if (blob) {
         const filename = `scan-${Date.now()}.jpg`;
         const file = new File([blob], filename, { type: 'image/jpeg', lastModified: Date.now() });
-        this.enqueueFile(file);
+        void this.enqueueFile(file);
       }
     }, 'image/jpeg', 0.95);
   }
 
   private async enqueueFile(file: File): Promise<void> {
-    const previewUrl = URL.createObjectURL(file);
-    const sha256 = await ApiService.calculateSha256(file);
+    if (this.queue.length >= 20 || file.size > 32 * 1024 * 1024 || this.queue.reduce((sum, item) => sum + item.file.size, 0) + file.size > 64 * 1024 * 1024) throw new Error('Choose up to 20 photos, 32 MiB each and 64 MiB total.');
+    const normalized = await this.normalizeImage(file);
+    const previewUrl = URL.createObjectURL(normalized);
+    const sha256 = await ApiService.calculateSha256(normalized);
     const item: CaptureQueueItem = {
       id: crypto.randomUUID(),
-      file,
+      file: normalized,
       previewUrl,
       status: 'pending',
       progressPercent: 0,
@@ -292,10 +427,18 @@ class CompanionApp {
   private renderQueue(): void {
     const list = document.getElementById('queue-list');
     const badge = document.getElementById('queue-badge');
+    const genSection = document.getElementById('generation-section');
     if (!list) return;
 
     const pending = this.queue.filter(q => q.status === 'pending' || q.status === 'uploading').length;
+    const verified = this.queue.filter(q => q.status === 'uploaded_and_verified').length;
     if (badge) badge.textContent = `${pending} pending`;
+    const homeQueue = document.getElementById("home-queue");
+    if (homeQueue) homeQueue.textContent = `${pending} pending · ${verified} verified`;
+
+    if (genSection) {
+      genSection.style.display = verified > 0 ? 'block' : 'none';
+    }
 
     if (this.queue.length === 0) {
       list.innerHTML = `<div style="font-size: 0.85rem; color: var(--text-muted); text-align: center; padding: 12px;">No photos in transfer queue</div>`;
@@ -306,8 +449,9 @@ class CompanionApp {
       <div class="queue-item">
         <img class="queue-thumb" src="${item.previewUrl}" alt="thumb" />
         <div class="queue-details">
-          <div style="font-weight: 500;">${item.file.name}</div>
+          <div style="font-weight: 500;">${escapeText(item.file.name)}</div>
           <div style="color: var(--text-muted); font-size: 0.75rem;">Status: ${item.status} (${item.progressPercent}%)</div>
+          ${item.errorMessage ? `<p role="alert">${escapeText(item.errorMessage)}</p>` : ''}
           <div class="queue-progress">
             <div class="queue-progress-bar" style="width: ${item.progressPercent}%;"></div>
           </div>
@@ -332,7 +476,7 @@ class CompanionApp {
     this.renderQueue();
 
     try {
-      await ApiService.uploadImage(
+      const receipt = await ApiService.uploadImage(
         device,
         'default-session',
         next.file,
@@ -342,6 +486,7 @@ class CompanionApp {
           this.renderQueue();
         }
       );
+      next.transferId = receipt.photoId;
       next.status = 'uploaded_and_verified';
       next.progressPercent = 100;
     } catch (e) {
@@ -351,6 +496,54 @@ class CompanionApp {
       this.isProcessingQueue = false;
       this.renderQueue();
       this.processQueue();
+    }
+  }
+
+  private async triggerRemoteGeneration(): Promise<void> {
+    const device = this.stateMachine.getDevice();
+    if (!device) return;
+    const btn = document.getElementById('btn-start-generation') as HTMLButtonElement;
+    const statusBox = document.getElementById('generation-status');
+    const stepLabel = document.getElementById('generation-step');
+    const bar = document.getElementById('generation-bar');
+    if (btn) btn.disabled = true;
+    if (statusBox) statusBox.style.display = 'block';
+    if (stepLabel) stepLabel.textContent = 'Submitting 3D generation job to desktop...';
+
+    try {
+      const result = await ApiService.startRemoteGeneration(device, this.queue.filter(item => item.status === 'uploaded_and_verified' && item.transferId).map(item => item.transferId!));
+      if (typeof result.jobId !== 'string') throw new Error('Desktop did not confirm a generation job.');
+      this.activeJobId = result.jobId;
+      if (stepLabel) stepLabel.textContent = 'Desktop generation submitted. Waiting for progress…';
+      if (bar) bar.style.width = '0%';
+
+      if (this.jobPollingTimer) clearInterval(this.jobPollingTimer);
+      this.jobPollingTimer = null;
+      let polling = false;
+      this.jobPollingTimer = window.setInterval(async () => {
+        if (polling) return;
+        polling = true;
+        try {
+          const job = await ApiService.fetchJobStatus(device, this.activeJobId || undefined);
+          if (stepLabel) stepLabel.textContent = `Progress: ${job.stepName || 'Generating mesh'} (${Math.round(job.progressPercent ?? 0)}%)`;
+          if (bar) bar.style.width = `${Math.min(100, Math.round(job.progressPercent ?? 0))}%`;
+          if (['failed', 'unknown'].includes(job.state)) throw new Error(job.error || 'Desktop progress unavailable.');
+          if (job.state === 'completed') {
+            if (this.jobPollingTimer) clearInterval(this.jobPollingTimer);
+            this.jobPollingTimer = null;
+            if (stepLabel) stepLabel.textContent = 'Generation completed on desktop. Open the result there.';
+            if (btn) btn.disabled = false;
+          }
+        } catch (error) {
+          if (stepLabel) stepLabel.textContent = 'Status unavailable or job failed: ' + String(error) + ' Check the desktop before starting another job.';
+          if (this.jobPollingTimer) clearInterval(this.jobPollingTimer);
+          this.jobPollingTimer = null;
+          if (btn) btn.disabled = false;
+        } finally { polling = false; }
+      }, 3000);
+    } catch (err) {
+      if (stepLabel) stepLabel.textContent = 'Generation request failed: ' + String(err);
+      if (btn) btn.disabled = false;
     }
   }
 }

@@ -22,6 +22,7 @@ export type TransferStatus =
   | 'cancelled';
 
 export interface PairedDeviceRecord {
+  remote?: import('../../../../packages/pairing-client/client').RemoteDevice;
   deviceId: string;
   deviceName: string;
   desktopEndpoint: string;
@@ -47,5 +48,6 @@ export interface CaptureQueueItem {
   sha256: string;
   targetProjectId?: string;
   errorMessage?: string;
+  transferId?: string;
   addedAt: number;
 }

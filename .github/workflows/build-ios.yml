@@ -13,6 +13,8 @@ on:
 jobs:
   build-ipa:
     runs-on: macos-14
+    env:
+      GENIE_PAIRING_SERVICE_URL: ${{ vars.GENIE_PAIRING_SERVICE_URL }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -41,6 +43,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            GENIE_PAIRING_SERVICE_URL="$GENIE_PAIRING_SERVICE_URL" \
             BUILD_DIR="build"
 
       - name: Package IPA for Sideloadly

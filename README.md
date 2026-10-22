@@ -36,4 +36,41 @@ This monorepo maintains four core branches derived from a common foundation:
 Automated GitHub Actions workflows package testable artifacts:
 - **iOS**: Unsigned IPA packaged with correct Payload structure for direct installation on Windows using Sideloadly.
 - **Android**: Installable signed debug APK artifact.
-- **PWA**: Static production bundle published to GitHub Pages.
+- **PWA**: Static production bundle artifact, with GitHub Pages deployment once the repository plan permits it.
+
+
+## Companion 2.0 Light (October 23)
+
+This revision adapts the existing apps; SwiftUI Home/Capture/Projects/Transfers/Settings
+is the PWA reference. Existing native AR scanning and local transfer remain available.
+Secure code/QR pairing compares the ECDH safety number before desktop approval;
+Connected requires an authenticated encrypted desktop ping. The desktop shows its
+large uppercase pairing code directly under the QR.
+
+PWA and iOS gallery transfers accept multiple photos. After verified delivery, their
+Transfers screen can submit those photos to the desktop's existing generation API
+and display its actual progress/completion/error. Desktop photo handles expire after
+10 minutes and remain bounded to 20 photos per phone / 64 MiB total. Generation
+requires the matching updated desktop source and installed local models. Outputs
+are created by the existing desktop pipeline; Companion does not promise automatic
+Viewport activation. Project assignment remains on the desktop.
+
+WebRTC code is retained: PWA attempts an encrypted DataChannel using STUN and falls
+back to the encrypted HTTPS mailbox. Native clients currently use encrypted HTTPS;
+they do not implement native WebRTC. STUN alone does not guarantee cellular/NAT
+connectivity; no physical cellular test has been completed. No Render subscription
+or Docker installation is required for customers. A reachable HTTPS signaling
+service is still required for across-network pairing, including initial WebRTC setup.
+
+**Deployment blockers verified October 23:** the previously configured Fly hostname does
+not resolve; this revision removes that unavailable default, and GitHub's Pages API rejects the private repository under the current
+account plan. Configure a real `GENIE_PAIRING_SERVICE_URL` repository variable for
+all builds. Do not interpret an empty variable or a build artifact as live pairing.
+Once Pages is provisioned, set `GENIE_PAGES_ENABLED=true`; the existing PWA workflow
+then uploads and deploys its Pages artifact on main. Static build artifacts remain
+available independently. Repository visibility is preserved.
+
+iOS CI produces an **unsigned IPA**, requiring Apple signing/provisioning before
+installation (for example user signing through the existing sideload workflow).
+Android CI produces a signed debug APK, not a Play Store release. Build results and
+artifact availability must be checked on the specific GitHub Actions run.

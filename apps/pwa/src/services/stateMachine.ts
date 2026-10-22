@@ -8,6 +8,7 @@ export class ConnectionStateMachine {
   private pairedDevice: PairedDeviceRecord | null = null;
   private listeners: StateListener[] = [];
   private heartbeatTimer: number | null = null;
+  private checkingHeartbeat = false;
 
   constructor(initialDevice: PairedDeviceRecord | null) {
     if (initialDevice) {
@@ -58,10 +59,11 @@ export class ConnectionStateMachine {
       this.transition('authenticating');
       const isAlive = await ApiService.verifyHeartbeat(this.pairedDevice);
       if (isAlive) {
-        this.transition('connected_local');
+        this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');
         this.startHeartbeat();
       } else {
         this.transition('paired_offline', 'Desktop unreachable on local network');
+        if (this.pairedDevice.remote) this.startHeartbeat();
       }
     } catch {
       this.transition('connection_failed', 'Network request failed');
@@ -80,20 +82,25 @@ export class ConnectionStateMachine {
   private startHeartbeat(): void {
     this.stopHeartbeat();
     this.heartbeatTimer = window.setInterval(async () => {
-      if (!this.pairedDevice) return;
+      if (!this.pairedDevice || this.checkingHeartbeat) return;
+      this.checkingHeartbeat = true;
+      const device = this.pairedDevice;
+      try {
       const ok = await ApiService.verifyHeartbeat(this.pairedDevice);
+      if (this.pairedDevice !== device) return;
       if (!ok) {
-        if (this.currentStatus === 'connected_local') {
+        if (this.currentStatus === 'connected_local' || this.currentStatus === 'connected_remote') {
           this.transition('reconnecting', 'Lost heartbeat from desktop');
         } else if (this.currentStatus === 'reconnecting') {
           this.transition('paired_offline', 'Desktop offline');
-          this.stopHeartbeat();
+          if (!this.pairedDevice.remote) this.stopHeartbeat();
         }
       } else {
-        if (this.currentStatus === 'reconnecting') {
-          this.transition('connected_local');
+        if (this.currentStatus === 'reconnecting' || (this.pairedDevice.remote && this.currentStatus === 'paired_offline')) {
+          this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');
         }
       }
+      } finally { this.checkingHeartbeat = false; }
     }, 5000);
   }
 

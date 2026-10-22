@@ -1,0 +1,159 @@
+package com.genie3d.companion.network
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.genie3d.companion.BuildConfig
+import com.genie3d.companion.data.PairedDesktop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
+import org.json.JSONObject
+import java.io.File
+import java.net.URI
+import java.security.*
+import java.security.interfaces.ECPublicKey
+import java.security.spec.*
+import java.math.BigInteger
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+object RemotePairingClient {
+    private lateinit var context: Context
+    private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).followRedirects(false).build()
+    private val store get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    private const val storageAlias = "genie_remote_v2_storage"
+    private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    private fun un64(text: String) = Base64.decode(text, Base64.DEFAULT)
+    fun initialize(value: Context) { context = value.applicationContext }
+    private fun storageKey(): SecretKey {
+        (store.getKey(storageAlias, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(storageAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+        return generator.generateKey()
+    }
+    private fun save(record: JSONObject) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, storageKey())
+        val bytes = cipher.iv + cipher.doFinal(record.toString().toByteArray(Charsets.UTF_8))
+        check(context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).edit().putString("record", b64(bytes)).commit()) { "Could not remember pairing." }
+    }
+    private fun load(): JSONObject? = try {
+        val text = context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).getString("record", null)
+        if (text == null) null else {
+            val bytes = un64(text); val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, storageKey(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+            JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8))
+        }
+    } catch (_: Exception) { null }
+    fun forget() {
+        load()?.optString("alias")?.let { if (it.isNotEmpty()) store.deleteEntry(it) }
+        if (::context.isInitialized) context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).edit().clear().apply()
+    }
+    private suspend fun request(service: String, path: String, token: String = "", body: JSONObject? = null, method: String? = null): JSONObject = withContext(Dispatchers.IO) {
+        val url = URI(service)
+        require(url.scheme == "https" && url.host != null && url.userInfo == null && url.query == null && url.fragment == null && (url.path.isNullOrEmpty() || url.path == "/")) { "Hosted pairing URL is not configured." }
+        val builder = Request.Builder().url(service.trimEnd('/') + path)
+        if (token.isNotEmpty()) builder.header("Authorization", "Bearer $token")
+        builder.method(method ?: if (body == null) "GET" else "POST", body?.toString()?.toRequestBody("application/json".toMediaType()))
+        client.newCall(builder.build()).execute().use { response ->
+            val result = JSONObject(response.body?.string() ?: "{}")
+            check(response.isSuccessful) { result.optString("error", "Pairing service unavailable.") }
+            result
+        }
+    }
+    private fun shared(record: JSONObject): ByteArray {
+        val raw = un64(record.getString("desktopPublicKey"))
+        require(raw.size == 65 && raw[0].toInt() == 4)
+        val parameters = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }.getParameterSpec(ECParameterSpec::class.java)
+        val point = ECPoint(BigInteger(1, raw.copyOfRange(1, 33)), BigInteger(1, raw.copyOfRange(33, 65)))
+        val peer = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, parameters))
+        val own = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(un64(record.getString("privateKey"))))
+        return KeyAgreement.getInstance("ECDH").run { init(own); doPhase(peer, true); generateSecret() }
+    }
+    private fun key(record: JSONObject, direction: String): SecretKeySpec {
+        fun hmac(key: ByteArray, data: ByteArray): ByteArray = Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key, "HmacSHA256")); doFinal(data) }
+        val prk = hmac(record.getString("deviceId").toByteArray(Charsets.UTF_8), shared(record))
+        return SecretKeySpec(hmac(prk, "genie3d-v2:$direction".toByteArray(Charsets.UTF_8) + byteArrayOf(1)), "AES")
+    }
+    suspend fun pair(code: String, onNumber: (String) -> Unit): PairedDesktop {
+        val alias = "genie_remote_" + UUID.randomUUID().toString()
+        try {
+            // Software ECDH is supported on API 30; the persisted record is encrypted
+            // by a non-exportable Android Keystore AES key on every supported version.
+            val generator = KeyPairGenerator.getInstance("EC")
+            generator.initialize(ECGenParameterSpec("secp256r1"))
+            val pair = generator.generateKeyPair()
+            val ownPublic = pair.public as ECPublicKey
+            fun fixed(value: BigInteger): ByteArray = value.toByteArray().let { raw -> if (raw.size >= 32) raw.copyOfRange(raw.size - 32, raw.size) else ByteArray(32 - raw.size) + raw }
+            val raw = byteArrayOf(4) + fixed(ownPublic.w.affineX) + fixed(ownPublic.w.affineY)
+            val reply = request(BuildConfig.PAIRING_SERVICE_URL, "/v2/requests", body = JSONObject().put("code", code).put("deviceName", "Companion Android").put("publicKey", b64(raw)))
+            val id = reply.getString("requestId"); val token = reply.getString("deviceToken")
+            val record = JSONObject().put("service", BuildConfig.PAIRING_SERVICE_URL).put("deviceId", id).put("deviceToken", token).put("alias", alias).put("privateKey", b64(pair.private.encoded)).put("desktopPublicKey", reply.getString("desktopPublicKey"))
+            val digest = MessageDigest.getInstance("SHA-256").digest(shared(record) + "genie3d-v2:sas:$id".toByteArray(Charsets.UTF_8))
+            val number = (BigInteger(1, digest.copyOfRange(0, 4)).toLong() % 1000000).toString().padStart(6, '0')
+            withContext(Dispatchers.Main) { onNumber(number) }
+            while (System.currentTimeMillis() < reply.getLong("expiresAt")) {
+                val state = request(BuildConfig.PAIRING_SERVICE_URL, "/v2/requests/$id", token).getString("status")
+                if (state == "approved") {
+                    save(record)
+                    return PairedDesktop(id, "Genie3D Desktop", BuildConfig.PAIRING_SERVICE_URL, record.getString("desktopPublicKey"), "", remote = true)
+                }
+                check(state == "pending") { "Desktop declined pairing." }
+                delay(1500)
+            }
+            error("Pairing code expired.")
+        } catch (failure: Exception) { store.deleteEntry(alias); throw failure }
+    }
+    suspend fun heartbeat(): Boolean = try {
+        val r = load()
+        r != null && command(r, JSONObject().put("type", "ping")).optBoolean("connected")
+    } catch (_: Exception) { false }
+    private suspend fun command(record: JSONObject, value: JSONObject): JSONObject {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        val device = record.getString("deviceId"); val service = record.getString("service"); val token = record.getString("deviceToken")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        cipher.init(Cipher.ENCRYPT_MODE, key(record, "request"), GCMParameterSpec(128, iv))
+        cipher.updateAAD("genie3d-v2:$device:$id:request".toByteArray(Charsets.UTF_8))
+        val path = "/v2/devices/$device/messages"
+        value.put("sentAt", System.currentTimeMillis())
+        request(service, path, token, JSONObject().put("id", id).put("payload", b64(iv + cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8)))))
+        val deadline = System.currentTimeMillis() + 90000
+        while (System.currentTimeMillis() < deadline) {
+            val reply = request(service, "$path/$id", token)
+            if (!reply.isNull("payload")) {
+                val bytes = un64(reply.getString("payload")); require(bytes.size >= 28)
+                cipher.init(Cipher.DECRYPT_MODE, key(record, "response"), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+                cipher.updateAAD("genie3d-v2:$device:$id:response".toByteArray(Charsets.UTF_8))
+                val result = JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8))
+                request(service, "$path/$id", token, method = "DELETE")
+                check(!result.has("error")) { result.optString("error") }
+                return result
+            }
+            delay(750)
+        }
+        error("Desktop did not respond. Keep Genie 3D open and try again.")
+    }
+    suspend fun upload(file: File, name: String) = withContext(Dispatchers.IO) {
+        val record = load() ?: error("Pair this phone again.")
+        require(file.length() in 1..33554432L) { "Image must be at most 32 MiB." }
+        val bytes = file.readBytes(); val transfer = UUID.randomUUID().toString()
+        command(record, JSONObject().put("type", "begin").put("transfer", transfer).put("name", name).put("mime", "image/jpeg").put("size", bytes.size).put("digest", b64(MessageDigest.getInstance("SHA-256").digest(bytes))))
+        for (offset in bytes.indices step 393216) command(record, JSONObject().put("type", "chunk").put("transfer", transfer).put("offset", offset).put("bytes", b64(bytes.copyOfRange(offset, minOf(offset + 393216, bytes.size)))))
+        command(record, JSONObject().put("type", "finish").put("transfer", transfer))
+    }
+}

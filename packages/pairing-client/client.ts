@@ -1,0 +1,298 @@
+// Protocol v2. Mirrored into desktop src/features/phone/remoteClient.ts and packages/pairing-client/client.ts.
+// P-256 ECDH -> HKDF-SHA256 -> direction-specific AES-256-GCM.
+// Compare the six-digit SAS on BOTH devices before desktop approval.
+export interface Identity { privateKey: JsonWebKey; publicKey: string }
+export interface RemoteDevice {
+  service: string; deviceId: string; deviceToken: string; identity: Identity;
+  desktopPublicKey: string; name: string;
+}
+export type ConnectionRoute = 'direct_lan' | 'direct_p2p' | 'relayed' | 'signaling_only';
+export const MAX_IMAGE = 32 * 1024 * 1024;
+export const CHUNK_SIZE = 16 * 1024;
+export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.l.google.com:19302'] },
+  { urls: ['stun:stun.cloudflare.com:3478'] },
+];
+
+const utf8 = new TextEncoder();
+export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+export function toBase64(bytes: Uint8Array): string {
+  let text = '';
+  for (let offset = 0; offset < bytes.length; offset += 8192) text += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  return btoa(text);
+}
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(text), c => c.charCodeAt(0));
+}
+export function serviceUrl(value: string): string {
+  const url = new URL(value);
+  if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+    || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error('Pairing service must use HTTPS (localhost allowed for development).');
+  return url.origin;
+}
+export async function api<T = any>(service: string, path: string, token = '', body?: unknown, method?: string): Promise<T> {
+  const response = await fetch(`${serviceUrl(service)}${path}`, {
+    method: method || (body === undefined ? 'GET' : 'POST'),
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000), cache: 'no-store',
+  });
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error || `Pairing service error ${response.status}`), { status: response.status });
+  return data as T;
+}
+export async function createIdentity(): Promise<Identity> {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  return { privateKey: await crypto.subtle.exportKey('jwk', keys.privateKey), publicKey: toBase64(new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey))) };
+}
+export async function sharedSecret(identity: Identity, peer: string): Promise<ArrayBuffer> {
+  const own = await crypto.subtle.importKey('jwk', identity.privateKey, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const other = await crypto.subtle.importKey('raw', fromBase64(peer), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  return crypto.subtle.deriveBits({ name: 'ECDH', public: other }, own, 256);
+}
+export async function safetyNumber(identity: Identity, peer: string, id: string): Promise<string> {
+  const bits = new Uint8Array(await sharedSecret(identity, peer));
+  const context = utf8.encode(`genie3d-v2:sas:${id}`);
+  const input = new Uint8Array(bits.length + context.length); input.set(bits); input.set(context, bits.length);
+  const digest = new DataView(await crypto.subtle.digest('SHA-256', input));
+  return String(digest.getUint32(0) % 1000000).padStart(6, '0');
+}
+async function key(identity: Identity, peer: string, id: string, direction: string) {
+  const material = await crypto.subtle.importKey('raw', await sharedSecret(identity, peer), 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: utf8.encode(id), info: utf8.encode(`genie3d-v2:${direction}`) }, material,
+    { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+export async function encrypt(identity: Identity, peer: string, device: string, message: string, direction: string, data: unknown): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aad = utf8.encode(`genie3d-v2:${device}:${message}:${direction}`);
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, await key(identity, peer, device, direction), utf8.encode(JSON.stringify(data))));
+  const packed = new Uint8Array(12 + ciphertext.length); packed.set(iv); packed.set(ciphertext, 12);
+  return toBase64(packed);
+}
+export async function decrypt(identity: Identity, peer: string, device: string, message: string, direction: string, payload: string): Promise<any> {
+  const packed = fromBase64(payload);
+  if (packed.length < 28) throw new Error('Invalid encrypted message.');
+  const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: packed.slice(0, 12), additionalData: utf8.encode(`genie3d-v2:${device}:${message}:${direction}`) },
+    await key(identity, peer, device, direction), packed.slice(12));
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+export async function requestPairing(service: string, code: string, name: string, onNumber: (number: string) => void, signal?: AbortSignal): Promise<RemoteDevice> {
+  service = serviceUrl(service);
+  const identity = await createIdentity();
+  const request = await api<{ requestId: string; deviceToken: string; desktopPublicKey: string; expiresAt: number }>(service, '/v2/requests', '', { code, deviceName: name, publicKey: identity.publicKey });
+  onNumber(await safetyNumber(identity, request.desktopPublicKey, request.requestId));
+  try {
+  while (Date.now() < request.expiresAt) {
+    signal?.throwIfAborted();
+    const state = await api<{ status: string }>(service, `/v2/requests/${request.requestId}`, request.deviceToken);
+    signal?.throwIfAborted();
+    if (state.status === 'approved') return { service, deviceId: request.requestId, deviceToken: request.deviceToken, identity, desktopPublicKey: request.desktopPublicKey, name };
+    if (state.status !== 'pending') throw new Error('Desktop declined pairing.');
+    await sleep(1500);
+  }
+  throw new Error('Pairing code expired. Try again.');
+  } catch (error) {
+    if (signal?.aborted) await api(service, `/v2/requests/${request.requestId}`, request.deviceToken, undefined, 'DELETE').catch(() => {});
+    throw error;
+  }
+}
+
+// ── WebRTC DataChannel P2P Session Management ──────────────────────
+interface WebRTCSession {
+  pc: RTCPeerConnection;
+  dc: RTCDataChannel | null;
+  route: ConnectionRoute;
+  connecting?: Promise<RTCDataChannel | null>;
+  pending: Map<string, { resolve: (res: any) => void; reject: (err: any) => void; timer: ReturnType<typeof setTimeout> }>;
+}
+const nextConnectionAttempt = new Map<string, number>();
+const activeSessions = new Map<string, WebRTCSession>();
+
+export function getDeviceRoute(deviceId: string): ConnectionRoute {
+  return activeSessions.get(deviceId)?.route || 'signaling_only';
+}
+
+export function closePeerSession(deviceId: string): void {
+  const session = activeSessions.get(deviceId);
+  if (session) {
+    session.dc?.close();
+    session.pc.close();
+    for (const [, p] of session.pending) { clearTimeout(p.timer); p.reject(new Error('Session closed.')); }
+    activeSessions.delete(deviceId);
+  }
+}
+
+async function inspectRoute(pc: RTCPeerConnection): Promise<ConnectionRoute> {
+  try {
+    const stats = await pc.getStats();
+    let selectedPair: any = null;
+    stats.forEach(report => {
+      if (report.type === 'transport' && report.selectedCandidatePairId) {
+        selectedPair = stats.get(report.selectedCandidatePairId);
+      } else if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.nominated) {
+        selectedPair = report;
+      }
+    });
+    if (selectedPair) {
+      const local = stats.get(selectedPair.localCandidateId);
+      const remote = stats.get(selectedPair.remoteCandidateId);
+      const lType = local?.candidateType || selectedPair.localCandidateType;
+      const rType = remote?.candidateType || selectedPair.remoteCandidateType;
+      if (lType === 'relay' || rType === 'relay') return 'relayed';
+      // Candidate types prove a direct route, not that both devices share Wi-Fi.
+      return 'direct_p2p';
+    }
+  } catch {}
+  return 'signaling_only';
+}
+
+export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000): Promise<RTCDataChannel | null> {
+  if (typeof RTCPeerConnection === 'undefined') return null;
+  const existing = activeSessions.get(device.deviceId);
+  if (existing?.dc && existing.dc.readyState === 'open') return existing.dc;
+  if (existing?.connecting) return existing.connecting;
+  if ((nextConnectionAttempt.get(device.deviceId) || 0) > Date.now()) return null;
+  nextConnectionAttempt.set(device.deviceId, Date.now() + 60000);
+
+  const promise = (async () => {
+    try {
+      const pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS });
+      const dc = pc.createDataChannel('genie3d-v2', { ordered: true });
+      const session: WebRTCSession = { pc, dc, route: 'signaling_only', pending: new Map() };
+      activeSessions.set(device.deviceId, session);
+
+      dc.onmessage = async (event) => {
+        try {
+          const { id, payload } = JSON.parse(event.data);
+          const waiter = session.pending.get(id);
+          if (waiter) {
+            const decrypted = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', payload);
+            clearTimeout(waiter.timer);
+            session.pending.delete(id);
+            if (decrypted.error) waiter.reject(new Error(decrypted.error));
+            else waiter.resolve(decrypted);
+          }
+        } catch (err) {
+          closePeerSession(device.deviceId);
+        }
+      };
+
+      dc.onclose = () => { closePeerSession(device.deviceId); };
+      dc.onerror = () => { closePeerSession(device.deviceId); };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      await new Promise<void>((resolve) => {
+        if (pc.iceGatheringState === 'complete') return resolve();
+        const check = () => {
+          if (pc.iceGatheringState === 'complete') {
+            pc.removeEventListener('icegatheringstatechange', check);
+            resolve();
+          }
+        };
+        pc.addEventListener('icegatheringstatechange', check);
+        setTimeout(() => { pc.removeEventListener('icegatheringstatechange', check); resolve(); }, 10000);
+      });
+
+      const reply = await remoteCommand(device, { type: 'webrtc-offer', sdp: pc.localDescription }, true);
+      if (!reply || !reply.sdp) throw new Error('Desktop did not provide WebRTC answer.');
+
+      await pc.setRemoteDescription(new RTCSessionDescription(reply.sdp));
+
+      await new Promise<void>((resolve, reject) => {
+        if (dc.readyState === 'open') return resolve();
+        const onOpen = () => { clearTimeout(timer); dc.removeEventListener('open', onOpen); resolve(); };
+        dc.addEventListener('open', onOpen);
+        const timer = setTimeout(() => { dc.removeEventListener('open', onOpen); reject(new Error('DataChannel open timeout')); }, timeoutMs);
+      });
+
+      session.route = await inspectRoute(pc);
+      return dc;
+    } catch (err) {
+      closePeerSession(device.deviceId);
+      return null;
+    } finally {
+      const current = activeSessions.get(device.deviceId);
+      if (current) delete current.connecting;
+    }
+  })();
+
+  const session = activeSessions.get(device.deviceId);
+  if (session) session.connecting = promise;
+  return promise;
+}
+
+export async function remoteCommand(device: RemoteDevice, command: Record<string, unknown>, forceSignaling = false): Promise<any> {
+  const id = crypto.randomUUID().replaceAll('-', '');
+
+  // Fast path: WebRTC DataChannel
+  if (!forceSignaling && typeof RTCPeerConnection !== 'undefined') {
+    let session = activeSessions.get(device.deviceId);
+    if (!session || !session.dc || session.dc.readyState !== 'open') {
+      await connectDataChannel(device).catch(() => null);
+      session = activeSessions.get(device.deviceId);
+    }
+    if (session?.dc && session.dc.readyState === 'open') {
+      try {
+        const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
+        return await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            session?.pending.delete(id);
+            reject(new Error('DataChannel command timeout'));
+          }, 30000);
+          session?.pending.set(id, { resolve, reject, timer });
+          try {
+            const wire = JSON.stringify({ id, payload });
+            if (wire.length > Math.min(session!.pc.sctp?.maxMessageSize || 65536, 65536)) throw new Error('Channel message exceeds negotiated size.');
+            session!.dc!.send(wire);
+          } catch (error) { clearTimeout(timer); session?.pending.delete(id); reject(error); }
+        });
+      } catch (error) {
+        // An application rejection is final. Never retry generation on another transport:
+        // a missing response can mean the desktop already started the job.
+        if (command.type === 'start_generation') throw error;
+        closePeerSession(device.deviceId);
+      }
+    }
+  }
+
+  // Reliable fallback: Encrypted HTTP Mailbox Signaling
+  const path = `/v2/devices/${device.deviceId}/messages`;
+  const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
+  await api(device.service, path, device.deviceToken, { id, payload });
+  const deadline = Date.now() + (command.type === 'ping' ? 15000 : 90000);
+  while (Date.now() < deadline) {
+    const result = await api<{ payload: string | null }>(device.service, `${path}/${id}`, device.deviceToken);
+    if (result.payload) {
+      const reply = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', result.payload);
+      await api(device.service, `${path}/${id}`, device.deviceToken, undefined, 'DELETE');
+      if (reply.error) throw new Error(reply.error);
+      return reply;
+    }
+    await sleep(750);
+  }
+  throw new Error('Desktop did not respond. Keep Genie 3D open and try again.');
+}
+
+export async function uploadRemote(device: RemoteDevice, file: File, progress?: (percent: number) => void): Promise<{ transfer: string }> {
+  if (!file.size || file.size > MAX_IMAGE || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP image up to 32 MiB.');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const digest = toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  const transfer = crypto.randomUUID();
+
+  // Pre-connect direct WebRTC DataChannel if in browser environment
+  if (typeof RTCPeerConnection !== 'undefined') {
+    await connectDataChannel(device).catch(() => null);
+  }
+
+  await remoteCommand(device, { type: 'begin', transfer, name: file.name, mime: file.type, size: bytes.length, digest });
+  const chunkSize = activeSessions.get(device.deviceId)?.dc?.readyState === 'open' ? CHUNK_SIZE : 384 * 1024;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    await remoteCommand(device, { type: 'chunk', transfer, offset, bytes: toBase64(bytes.subarray(offset, offset + chunkSize)) });
+    progress?.(Math.round(Math.min(offset + chunkSize, bytes.length) / bytes.length * 95));
+  }
+  const receipt = await remoteCommand(device, { type: 'finish', transfer });
+  if (!receipt?.stored || receipt.transfer !== transfer) throw new Error('Desktop did not confirm this photo.');
+  progress?.(100);
+  return { transfer };
+}

@@ -25,13 +25,15 @@ public struct PairedDesktop: Codable, Identifiable, Equatable {
     public let fingerprint: String
     public let token: String
     public let pairedAt: Date
+    public let remote: Bool?
     
-    public init(deviceId: String, name: String, endpoint: String, fingerprint: String, token: String, pairedAt: Date = Date()) {
+    public init(deviceId: String, name: String, endpoint: String, fingerprint: String, token: String, pairedAt: Date = Date(), remote: Bool? = nil) {
         self.deviceId = deviceId
         self.name = name
         self.endpoint = endpoint
         self.fingerprint = fingerprint
         self.token = token
         self.pairedAt = pairedAt
+        self.remote = remote
     }
 }

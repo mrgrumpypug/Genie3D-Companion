@@ -1,8 +1,11 @@
 import SwiftUI
+import PhotosUI
 
 public struct TransfersView: View {
     @ObservedObject var networkService = NetworkService.shared
     
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var importError = ""
     public init() {}
     
     public var body: some View {
@@ -27,6 +30,14 @@ public struct TransfersView: View {
                     }
                 } else {
                     List {
+                        if networkService.currentDesktop?.remote == true {
+                            Section("Desktop Generation") {
+                                Button("Generate 3D Model on Desktop") { networkService.startRemoteGeneration() }
+                                    .disabled(networkService.generationRunning || !networkService.connectionState.isConnected || !networkService.uploadQueue.contains { $0.status == .uploadedAndVerified })
+                                if !networkService.generationMessage.isEmpty { Text(networkService.generationMessage).font(.footnote) }
+                                if networkService.generationRunning { ProgressView(value: networkService.generationProgress) }
+                            }.listRowBackground(Color(red: 17/255, green: 24/255, blue: 46/255))
+                        }
                         ForEach(networkService.uploadQueue) { item in
                             HStack(spacing: 12) {
                                 Image(systemName: "photo")
@@ -37,6 +48,7 @@ public struct TransfersView: View {
                                     Text(item.filename)
                                         .font(.subheadline)
                                         .foregroundColor(.white)
+                                    if let error = item.errorMessage { Text(error).font(.caption).foregroundColor(.red) }
                                     Text(item.status.rawValue)
                                         .font(.caption2)
                                         .foregroundColor(statusColor(for: item.status))
@@ -62,6 +74,34 @@ public struct TransfersView: View {
                 }
             }
             .navigationTitle("Transfers")
+            .safeAreaInset(edge: .bottom) {
+                VStack {
+                    if !importError.isEmpty { Text(importError).font(.footnote).foregroundColor(.red) }
+                    PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 20, matching: .images) {
+                        Label("Choose Photos", systemImage: "photo.on.rectangle.angled")
+                    }.buttonStyle(.borderedProminent)
+                }.padding().frame(maxWidth: .infinity).background(Color(red: 11/255, green: 16/255, blue: 32/255))
+            }
+            .onChange(of: selectedPhotos) { _, photos in
+                Task { @MainActor in
+                    importError = ""
+                    for photo in photos {
+                        do {
+                            guard let data = try await photo.loadTransferable(type: Data.self), data.count <= 32 * 1024 * 1024,
+                                  let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.95), jpeg.count <= 32 * 1024 * 1024 else {
+                                importError = "Could not import a photo. Choose images up to 32 MiB."; continue
+                            }
+                            guard networkService.uploadQueue.count < 20 else { importError = "The queue supports up to 20 photos."; break }
+                            let name = "gallery-\(UUID().uuidString).jpg"
+                            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                            try jpeg.write(to: url, options: .atomic)
+                            networkService.enqueuePhoto(fileURL: url, filename: name, metadata: nil)
+                            await Task.yield()
+                        } catch { importError = error.localizedDescription }
+                    }
+                    selectedPhotos = []
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Retry Failed") {

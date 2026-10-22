@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.genie3d.companion.data.*
 import com.genie3d.companion.network.NetworkService
+import com.genie3d.companion.network.RemotePairingClient
+import kotlinx.coroutines.launch
 import com.genie3d.companion.ui.theme.*
 
 @Composable
@@ -378,6 +380,10 @@ fun SettingsScreen(
 ) {
     var endpoint by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
+    var pairingCode by remember { mutableStateOf("") }
+    var pairingMessage by remember { mutableStateOf("") }
+    var pairingBusy by remember { mutableStateOf(false) }
+    val pairingScope = rememberCoroutineScope()
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -399,7 +405,30 @@ fun SettingsScreen(
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = BgSecondary), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Manual Pairing", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Pair with code", fontWeight = FontWeight.Bold, color = Color.White)
+                    OutlinedTextField(
+                        value = pairingCode,
+                        onValueChange = { pairingCode = it.uppercase().take(9) },
+                        label = { Text("PAIRING CODE") },
+                        enabled = !pairingBusy,
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(enabled = !pairingBusy && pairingCode.length >= 8, onClick = {
+                        pairingBusy = true
+                        pairingScope.launch {
+                            try {
+                                val paired = RemotePairingClient.pair(pairingCode) { number -> pairingMessage = "Check $number matches the desktop, then approve there." }
+                                NetworkService.shared.setDesktop(paired)
+                                pairingMessage = "Paired"
+                            } catch (failure: Exception) { pairingMessage = failure.message ?: "Pairing failed" }
+                            finally { pairingBusy = false }
+                        }
+                    }) { Text(if (pairingBusy) "Waiting for desktop approval…" else "Pair") }
+                    if (pairingMessage.isNotEmpty()) Text(pairingMessage, color = Color.White)
+                    HorizontalDivider()
+                    Text("Existing local connection", fontWeight = FontWeight.Bold, color = Color.White)
                     OutlinedTextField(
                         value = endpoint,
                         onValueChange = { endpoint = it },

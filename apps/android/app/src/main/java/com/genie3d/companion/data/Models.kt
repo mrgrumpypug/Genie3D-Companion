@@ -25,7 +25,8 @@ data class PairedDesktop(
     val endpoint: String,
     val fingerprint: String,
     val token: String,
-    val pairedAtMs: Long = System.currentTimeMillis()
+    val pairedAtMs: Long = System.currentTimeMillis(),
+    val remote: Boolean = false
 )
 
 data class CameraPose(

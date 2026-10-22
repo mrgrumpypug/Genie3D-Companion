@@ -67,6 +67,7 @@ public struct ProjectsView: View {
     }
     
     private func loadProjects() {
+        if networkService.currentDesktop?.remote == true { projects = []; isLoading = false; return }
         guard let desktop = networkService.currentDesktop,
               let url = URL(string: "\(desktop.endpoint)/api/v1/projects") else { return }
         

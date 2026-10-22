@@ -8,6 +8,12 @@ public final class NetworkService: ObservableObject {
     @Published public var currentDesktop: PairedDesktop?
     @Published public var uploadQueue: [TransferQueueItem] = []
     
+    @Published public var generationMessage = ""
+    @Published public var generationProgress = 0.0
+    @Published public var generationRunning = false
+    private var verifiedTransfers: [String: String] = [:]
+    private var generationTask: Task<Void, Never>?
+    private var heartbeatChecking = false
     private var heartbeatTimer: Timer?
     private let urlSession: URLSession
     
@@ -39,6 +45,9 @@ public final class NetworkService: ObservableObject {
     }
     
     public func forgetDesktop() {
+        generationTask?.cancel(); generationTask = nil
+        verifiedTransfers.removeAll(); generationRunning = false; generationMessage = ""
+        if currentDesktop?.remote == true { RemotePairingClient.forget() }
         if let desktop = currentDesktop {
             KeychainManager.shared.deleteToken(forDeviceId: desktop.deviceId)
         }
@@ -57,19 +66,26 @@ public final class NetworkService: ObservableObject {
         connectionState = .connecting
         checkHeartbeat { [weak self] isAlive in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.currentDesktop?.deviceId == desktop.deviceId else { return }
                 if isAlive {
-                    self.connectionState = .connectedLocal
+                    self.connectionState = self.currentDesktop?.remote == true ? .connectedRemote : .connectedLocal
                     self.startHeartbeat()
                     self.processNextQueueItem()
                 } else {
                     self.connectionState = .pairedOffline
+                    if self.currentDesktop?.remote == true { self.startHeartbeat() }
                 }
             }
         }
     }
     
     public func checkHeartbeat(completion: @escaping (Bool) -> Void) {
+        if currentDesktop?.remote == true {
+            guard !heartbeatChecking else { return }
+            heartbeatChecking = true
+            Task { let alive = await RemotePairingClient.heartbeat(); await MainActor.run { self.heartbeatChecking = false; completion(alive) } }
+            return
+        }
         guard let desktop = currentDesktop,
               let url = URL(string: "\(desktop.endpoint)/api/v1/session/heartbeat") else {
             completion(false)
@@ -97,15 +113,16 @@ public final class NetworkService: ObservableObject {
                     DispatchQueue.main.async {
                         guard let self = self else { return }
                         if !alive {
-                            if self.connectionState == .connectedLocal {
+                            if self.connectionState.isConnected {
                                 self.connectionState = .reconnecting
                             } else if self.connectionState == .reconnecting {
                                 self.connectionState = .pairedOffline
-                                self.stopHeartbeat()
+                                if self.currentDesktop?.remote != true { self.stopHeartbeat() }
                             }
                         } else {
-                            if self.connectionState == .reconnecting {
-                                self.connectionState = .connectedLocal
+                            if self.connectionState == .reconnecting || (self.currentDesktop?.remote == true && self.connectionState == .pairedOffline) {
+                                self.connectionState = self.currentDesktop?.remote == true ? .connectedRemote : .connectedLocal
+                                self.processNextQueueItem()
                             }
                         }
                     }
@@ -119,6 +136,30 @@ public final class NetworkService: ObservableObject {
         heartbeatTimer = nil
     }
     
+    @MainActor public func startRemoteGeneration() {
+        guard !generationRunning, currentDesktop?.remote == true, connectionState.isConnected else { return }
+        let transfers = uploadQueue.filter { $0.status == .uploadedAndVerified }.compactMap { verifiedTransfers[$0.id] }
+        guard !transfers.isEmpty else { generationMessage = "Transfer photos before starting generation."; return }
+        generationRunning = true; generationProgress = 0; generationMessage = "Submitting to desktop…"
+        generationTask = Task { @MainActor in
+            defer { generationRunning = false }
+            do {
+                let id = try await RemotePairingClient.startGeneration(transfers: transfers)
+                while !Task.isCancelled {
+                    let status = try await RemotePairingClient.jobStatus(id: id)
+                    try Task.checkCancellation()
+                    generationProgress = min(1, max(0, (status["progressPercent"] as? Double ?? 0) / 100))
+                    let state = status["state"] as? String ?? "unknown"
+                    generationMessage = "Desktop generation: \(Int(generationProgress * 100))%"
+                    if state == "completed" { generationMessage = "Completed. Open the result on the desktop."; return }
+                    if state == "failed" || state == "unknown" { generationMessage = status["error"] as? String ?? "Progress unavailable. Check the desktop."; return }
+                    try await Task.sleep(nanoseconds: 3_000_000_000)
+                }
+            } catch is CancellationError { }
+            catch { generationMessage = error.localizedDescription + " Check the desktop before starting another job." }
+        }
+    }
+
     // MARK: - Queue & Upload
     
     public func enqueuePhoto(fileURL: URL, filename: String, metadata: CapturedFrameMetadata?) {
@@ -141,6 +182,7 @@ public final class NetworkService: ObservableObject {
     }
     
     public func processNextQueueItem() {
+        if currentDesktop?.remote == true && uploadQueue.contains(where: { $0.status == .uploading }) { return }
         guard connectionState.isConnected,
               let desktop = currentDesktop,
               let index = uploadQueue.firstIndex(where: { $0.status == .pending }) else {
@@ -149,6 +191,24 @@ public final class NetworkService: ObservableObject {
         
         uploadQueue[index].status = .uploading
         let item = uploadQueue[index]
+
+        if desktop.remote == true {
+            Task {
+                var failure: String?
+                var transfer: String?
+                do { transfer = try await RemotePairingClient.upload(data: Data(contentsOf: item.localFileURL), name: item.filename) }
+                catch { failure = error.localizedDescription }
+                await MainActor.run {
+                    guard let i = self.uploadQueue.firstIndex(where: { $0.id == item.id }) else { return }
+                    if let transfer = transfer { self.verifiedTransfers[item.id] = transfer }
+                    self.uploadQueue[i].status = failure == nil ? .uploadedAndVerified : .failed
+                    self.uploadQueue[i].progress = failure == nil ? 1.0 : 0
+                    self.uploadQueue[i].errorMessage = failure
+                    self.processNextQueueItem()
+                }
+            }
+            return
+        }
         
         guard let fileData = try? Data(contentsOf: item.localFileURL),
               let url = URL(string: "\(desktop.endpoint)/api/v1/capture-sessions/default/images") else {

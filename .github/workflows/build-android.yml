@@ -13,6 +13,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      ORG_GRADLE_PROJECT_geniePairingServiceUrl: ${{ vars.GENIE_PAIRING_SERVICE_URL }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -26,13 +28,14 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Grant execute permission for gradlew
-        working-directory: apps/android
-        run: chmod +x gradlew || true
+      - name: Set up Gradle 8.5
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.5"
 
       - name: Build Debug APK
         working-directory: apps/android
-        run: ./gradlew assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4

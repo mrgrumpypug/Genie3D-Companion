@@ -7,6 +7,11 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import com.genie3d.companion.storage.KeystoreHelper
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -41,8 +46,16 @@ class NetworkService private constructor() {
 
     private var heartbeatRunnable: Runnable? = null
     private var isUploading = false
+    private val remoteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var persistence: KeystoreHelper? = null
+    @Volatile private var remoteHeartbeatBusy = false
+    fun configurePersistence(helper: KeystoreHelper) { persistence = helper }
 
     fun setDesktop(desktop: PairedDesktop?) {
+        if (desktop == null) {
+            if (_currentDesktop.value?.remote == true) RemotePairingClient.forget()
+            persistence?.clearDesktop()
+        } else persistence?.saveDesktop(desktop)
         _currentDesktop.value = desktop
         if (desktop != null) {
             _connectionState.value = ConnectionState.PAIRED_OFFLINE
@@ -55,6 +68,7 @@ class NetworkService private constructor() {
 
     fun startConnection() {
         val desktop = _currentDesktop.value ?: return
+        if (desktop.remote) { startHeartbeat(); checkRemoteConnection(); return }
         _connectionState.value = ConnectionState.CONNECTING
 
         val request = Request.Builder()
@@ -85,6 +99,11 @@ class NetworkService private constructor() {
         heartbeatRunnable = object : Runnable {
             override fun run() {
                 val desktop = _currentDesktop.value ?: return
+                if (desktop.remote) {
+                    checkRemoteConnection()
+                    mainHandler.postDelayed(this, 5000)
+                    return
+                }
                 val request = Request.Builder()
                     .url("${desktop.endpoint}/api/v1/session/heartbeat")
                     .header("Authorization", "Bearer ${desktop.token}")
@@ -119,6 +138,21 @@ class NetworkService private constructor() {
         heartbeatRunnable = null
     }
 
+    private fun checkRemoteConnection() {
+        val desktop = _currentDesktop.value ?: return
+        if (remoteHeartbeatBusy) return
+        remoteHeartbeatBusy = true
+        remoteScope.launch {
+            try {
+                val alive = RemotePairingClient.heartbeat()
+                if (_currentDesktop.value?.deviceId == desktop.deviceId) {
+                    _connectionState.value = if (alive) ConnectionState.CONNECTED_REMOTE else ConnectionState.PAIRED_OFFLINE
+                    if (alive) processNextQueueItem()
+                }
+            } finally { remoteHeartbeatBusy = false }
+        }
+    }
+
     fun enqueuePhoto(file: File, filename: String, metadata: CapturedFrameMetadata?) {
         val sha256 = calculateSha256(file)
         val item = TransferItem(
@@ -142,6 +176,24 @@ class NetworkService private constructor() {
         isUploading = true
         item.status = TransferStatus.UPLOADING
         triggerQueueUpdate()
+
+        if (desktop.remote) {
+            remoteScope.launch {
+                try {
+                    RemotePairingClient.upload(item.localFile, item.filename)
+                    item.status = TransferStatus.UPLOADED_AND_VERIFIED
+                    item.progress = 1.0f
+                } catch (failure: Exception) {
+                    item.status = TransferStatus.FAILED
+                    item.errorMessage = failure.message
+                } finally {
+                    isUploading = false
+                    triggerQueueUpdate()
+                    processNextQueueItem()
+                }
+            }
+            return
+        }
 
         val mediaType = "image/jpeg".toMediaTypeOrNull()
         val body = item.localFile.asRequestBody(mediaType)
@@ -197,6 +249,7 @@ class NetworkService private constructor() {
 
     fun fetchProjects(onSuccess: (List<ProjectSummary>) -> Unit, onError: (String) -> Unit) {
         val desktop = _currentDesktop.value ?: return
+        if (desktop.remote) { onSuccess(emptyList()); return }
         val request = Request.Builder()
             .url("${desktop.endpoint}/api/v1/projects")
             .header("Authorization", "Bearer ${desktop.token}")

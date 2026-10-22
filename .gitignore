@@ -36,3 +36,6 @@ Payload/
 *.key
 *.keystore
 *.jks
+
+# Pairing service runtime database (credential hashes and encrypted mailboxes)
+services/rendezvous/*.sqlite*

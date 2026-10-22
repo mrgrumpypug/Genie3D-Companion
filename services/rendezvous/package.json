@@ -2,12 +2,14 @@
   "name": "@genie3d/rendezvous",
   "version": "1.0.0",
   "description": "Self-hostable, lightweight rendezvous and end-to-end encrypted relay for Genie3D Companion",
-  "main": "dist/server.js",
+  "main": "src/pairing-server.mjs",
   "scripts": {
-    "build": "tsc",
-    "start": "node dist/server.js",
-    "dev": "ts-node src/server.ts"
+    "build": "node --check src/pairing-server.mjs",
+    "start": "node src/pairing-server.mjs",
+    "dev": "node --watch src/pairing-server.mjs",
+    "test": "node --test test/*.test.mjs"
   },
+  "engines": { "node": ">=24.0.0" },
   "dependencies": {
     "ws": "^8.18.0"
   },

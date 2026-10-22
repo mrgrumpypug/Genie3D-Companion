@@ -1,0 +1,30 @@
+services:
+  pairing:
+    build: .
+    restart: unless-stopped
+    environment:
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set explicit desktop and PWA origins}
+    volumes:
+      - pairing-data:/data
+    mem_limit: 512m
+    cpus: 1
+    security_opt:
+      - no-new-privileges:true
+  https:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      PAIRING_HOST: ${PAIRING_HOST:?Set the pairing hostname with DNS pointing to this server}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - pairing
+volumes:
+  pairing-data:
+  caddy-data:
+  caddy-config:

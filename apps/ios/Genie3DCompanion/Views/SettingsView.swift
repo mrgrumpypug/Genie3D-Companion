@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 public struct SettingsView: View {
     @ObservedObject var networkService = NetworkService.shared
@@ -6,6 +7,9 @@ public struct SettingsView: View {
     @State private var manualEndpoint: String = ""
     @State private var manualToken: String = ""
     @State private var showManualPairing: Bool = false
+    @State private var pairingCode = ""
+    @State private var pairingMessage = ""
+    @State private var pairingBusy = false
     
     public init() {}
     
@@ -38,6 +42,24 @@ public struct SettingsView: View {
                                 networkService.forgetDesktop()
                             }
                         } else {
+                            TextField("PAIRING CODE", text: $pairingCode)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                                .font(.system(size: 28, weight: .bold, design: .monospaced))
+                                .disabled(pairingBusy)
+                            Button(pairingBusy ? "Waiting for desktop approval…" : "Pair with code") {
+                                pairingBusy = true
+                                Task {
+                                    do {
+                                        let desktop = try await RemotePairingClient.pair(code: pairingCode) { number in
+                                            pairingMessage = "Check \(number) matches your desktop, then approve there."
+                                        }
+                                        await MainActor.run { networkService.saveDesktop(desktop); pairingMessage = "Paired" }
+                                    } catch { await MainActor.run { pairingMessage = error.localizedDescription } }
+                                    await MainActor.run { pairingBusy = false }
+                                }
+                            }.disabled(pairingBusy || pairingCode.count < 8)
+                            if !pairingMessage.isEmpty { Text(pairingMessage).font(.callout).accessibilityLabel(pairingMessage) }
                             Button(action: { showScanner = true }) {
                                 HStack {
                                     Image(systemName: "qrcode.viewfinder")
@@ -122,6 +144,13 @@ public struct SettingsView: View {
     }
     
     private func handleScannedCode(_ code: String) {
+        if let url = URL(string: code), let fragment = url.fragment,
+           let components = URLComponents(string: "https://pair.invalid/?\(fragment)"),
+           let value = components.queryItems?.first(where: { $0.name == "code" })?.value {
+            pairingCode = value
+            pairingMessage = "Tap Pair with code, then compare the matching number."
+            return
+        }
         // Can be http://ip:port/#token=... or JSON pairing payload
         if code.hasPrefix("http") {
             guard let url = URL(string: code) else { return }
@@ -142,6 +171,7 @@ public struct SettingsView: View {
 struct QRScannerModal: View {
     @Binding var isPresented: Bool
     let onScan: (String) -> Void
+    @State private var cameraError = ""
     
     var body: some View {
         NavigationView {
@@ -154,9 +184,9 @@ struct QRScannerModal: View {
                         .multilineTextAlignment(.center)
                         .padding()
                     
-                    Rectangle()
-                        .stroke(Color.blue, lineWidth: 3)
-                        .frame(width: 250, height: 250)
+                    PairingCameraPreview(onScan: { value in onScan(value); isPresented = false }, onError: { cameraError = $0 })
+                        .frame(width: 250, height: 250).clipShape(RoundedRectangle(cornerRadius: 12))
+                    if !cameraError.isEmpty { Text(cameraError).foregroundColor(.orange).multilineTextAlignment(.center).padding() }
                     
                     Button("Dismiss") {
                         isPresented = false
@@ -166,6 +196,62 @@ struct QRScannerModal: View {
             }
             .navigationTitle("Scan Desktop QR")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+
+private final class PairingPreviewSurface: UIView {
+    var preview: AVCaptureVideoPreviewLayer?
+    override func layoutSubviews() { super.layoutSubviews(); preview?.frame = bounds }
+}
+
+private struct PairingCameraPreview: UIViewRepresentable {
+    let onScan: (String) -> Void
+    let onError: (String) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onScan: onScan, onError: onError) }
+    func makeUIView(context: Context) -> PairingPreviewSurface {
+        let view = PairingPreviewSurface()
+        context.coordinator.start(view)
+        return view
+    }
+    func updateUIView(_ view: PairingPreviewSurface, context: Context) {}
+    static func dismantleUIView(_ view: PairingPreviewSurface, coordinator: Coordinator) { coordinator.stop() }
+    final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
+        let session = AVCaptureSession()
+        let queue = DispatchQueue(label: "genie.pairing.camera")
+        let onScan: (String) -> Void
+        let onError: (String) -> Void
+        var scanned = false
+        var stopped = false
+        init(onScan: @escaping (String) -> Void, onError: @escaping (String) -> Void) { self.onScan = onScan; self.onError = onError }
+        func start(_ view: PairingPreviewSurface) {
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                guard granted else { DispatchQueue.main.async { self.onError("Camera permission is required. You can also enter the pairing code in Settings.") }; return }
+                self.queue.async {
+                    guard !self.stopped else { return }
+                    do {
+                        guard let camera = AVCaptureDevice.default(for: .video) else { throw NSError(domain: "GenieCamera", code: 1) }
+                        let input = try AVCaptureDeviceInput(device: camera)
+                        let output = AVCaptureMetadataOutput()
+                        guard self.session.canAddInput(input), self.session.canAddOutput(output) else { throw NSError(domain: "GenieCamera", code: 2) }
+                        self.session.addInput(input); self.session.addOutput(output)
+                        output.setMetadataObjectsDelegate(self, queue: .main)
+                        guard output.availableMetadataObjectTypes.contains(.qr) else { throw NSError(domain: "GenieCamera", code: 3) }
+                        output.metadataObjectTypes = [.qr]
+                        DispatchQueue.main.async {
+                            let preview = AVCaptureVideoPreviewLayer(session: self.session)
+                            preview.videoGravity = .resizeAspectFill; view.preview = preview; view.layer.addSublayer(preview); view.setNeedsLayout()
+                        }
+                        self.session.startRunning()
+                    } catch { DispatchQueue.main.async { self.onError("Camera unavailable. Enter the pairing code in Settings.") } }
+                }
+            }
+        }
+        func stop() { queue.async { self.stopped = true; self.session.stopRunning() } }
+        func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
+            guard !scanned, let code = metadataObjects.compactMap({ ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }).first else { return }
+            scanned = true; stop(); onScan(code)
         }
     }
 }
