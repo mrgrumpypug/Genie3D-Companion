@@ -18,8 +18,20 @@ public enum RemotePairingClient {
         return try? JSONDecoder().decode(RemotePairingRecord.self, from: data)
     }
     private static let peerStorageID = "genie-peer-v1"
+    private static let knownStorageID = "genie-known-computer-v1"
     private static func peerRecord() -> [String: Any]? {
         guard let text = KeychainManager.shared.loadToken(forDeviceId: peerStorageID), let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+    static func knownComputer() -> [String: Any]? {
+        if let record = peerRecord(),
+           let service = record["service"] as? String,
+           let desktopPublicKey = record["desktopPublicKey"] as? String {
+            var known: [String: Any] = ["service": service, "desktopPublicKey": desktopPublicKey]
+            if let tlsPin = record["tlsPin"] as? String, !tlsPin.isEmpty { known["tlsPin"] = tlsPin }
+            return known
+        }
+        guard let text = KeychainManager.shared.loadToken(forDeviceId: knownStorageID), let data = text.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
     static func forget() {
@@ -79,10 +91,23 @@ public enum RemotePairingClient {
     @MainActor private static func pairPeer(code: String, onNumber: @escaping (String) -> Void) async throws -> [String: Any] {
         PeerTransport.shared.onNumber = onNumber
         defer { PeerTransport.shared.onNumber = nil }
-        let record = try await PeerTransport.shared.execute(["action": "pair", "code": code])
-        guard (record["service"] as? String)?.hasPrefix("direct:https://") == true, record["identity"] != nil, record["deviceId"] is String, record["desktopPublicKey"] is String else { throw error("Invalid peer identity.") }
+        var payload: [String: Any] = ["action": "pair", "code": code]
+        if let known = knownComputer() { payload["known"] = known }
+        let record = try await PeerTransport.shared.execute(payload)
+        let service = record["service"] as? String ?? ""
+        guard (service.hasPrefix("direct:https://") || service == "peer://genie3d-v1"), record["identity"] != nil, record["deviceId"] is String, record["desktopPublicKey"] is String else { throw error("Invalid peer identity.") }
         let text = String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
         guard KeychainManager.shared.saveToken(text, forDeviceId: peerStorageID) else { throw error("Could not securely remember this phone.") }
+        if service.hasPrefix("direct:https://") {
+            var known: [String: Any] = [
+                "service": service,
+                "desktopPublicKey": record["desktopPublicKey"] as? String ?? ""
+            ]
+            if let tlsPin = record["tlsPin"] as? String, !tlsPin.isEmpty { known["tlsPin"] = tlsPin }
+            if let knownData = try? JSONSerialization.data(withJSONObject: known) {
+                _ = KeychainManager.shared.saveToken(String(decoding: knownData, as: UTF8.self), forDeviceId: knownStorageID)
+            }
+        }
         return record
     }
     private static func peerCommand(_ value: [String: Any]) async throws -> [String: Any] {

@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.genie3d.companion.data.*
@@ -31,6 +32,9 @@ fun GenieCompanionApp(onStartCapture: () -> Unit) {
     val connectionState by networkService.connectionState.collectAsState()
     val desktop by networkService.currentDesktop.collectAsState()
     val queue by networkService.uploadQueue.collectAsState()
+    val generationMessage by networkService.generationMessage.collectAsState()
+    val generationProgress by networkService.generationProgress.collectAsState()
+    val generationRunning by networkService.generationRunning.collectAsState()
 
     Scaffold(
         bottomBar = {
@@ -103,7 +107,17 @@ fun GenieCompanionApp(onStartCapture: () -> Unit) {
                     networkService.enqueuePhoto(file, file.name, null)
                 })
                 2 -> ProjectsScreen()
-                3 -> TransfersScreen(queue = queue)
+                3 -> TransfersScreen(
+                    queue = queue,
+                    desktop = desktop,
+                    connectionState = connectionState,
+                    generationMessage = generationMessage,
+                    generationProgress = generationProgress,
+                    generationRunning = generationRunning,
+                    onStartGeneration = { networkService.startRemoteGeneration() },
+                    onNewBatch = { networkService.beginNewBatch() },
+                    onRetryFailed = { networkService.retryFailedTransfers() }
+                )
                 4 -> SettingsScreen(
                     desktop = desktop,
                     connectionState = connectionState,
@@ -322,13 +336,79 @@ fun CaptureScreen(onPhotoCaptured: (java.io.File) -> Unit) {
 }
 
 @Composable
-fun TransfersScreen(queue: List<TransferItem>) {
+fun TransfersScreen(
+    queue: List<TransferItem>,
+    desktop: PairedDesktop?,
+    connectionState: ConnectionState,
+    generationMessage: String,
+    generationProgress: Float,
+    generationRunning: Boolean,
+    onStartGeneration: () -> Unit,
+    onNewBatch: () -> Unit,
+    onRetryFailed: () -> Unit
+) {
+    val hasVerified = queue.any { it.status == TransferStatus.UPLOADED_AND_VERIFIED }
+    val hasFailed = queue.any { it.status == TransferStatus.FAILED }
+    val hasUploading = queue.any { it.status == TransferStatus.UPLOADING }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Transfers", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(bottom = 16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Transfers", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = onNewBatch,
+                    enabled = !generationRunning && !hasUploading && queue.isNotEmpty()
+                ) {
+                    Text("New Batch")
+                }
+                TextButton(
+                    onClick = onRetryFailed,
+                    enabled = hasFailed
+                ) {
+                    Text("Retry Failed")
+                }
+            }
+        }
+
+        if (desktop?.remote == true && hasVerified) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = BgSecondary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Desktop Generation", fontWeight = FontWeight.Bold, color = Color.White)
+                    Button(
+                        onClick = onStartGeneration,
+                        enabled = !generationRunning && connectionState.isConnected && hasVerified,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Generate 3D Model on Desktop")
+                    }
+                    if (generationMessage.isNotEmpty()) {
+                        Text(generationMessage, fontSize = 12.sp, color = Color.White)
+                    }
+                    if (generationRunning) {
+                        LinearProgressIndicator(
+                            progress = { generationProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = AccentBlue
+                        )
+                    }
+                }
+            }
+        }
+
         if (queue.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("No transfers in queue", color = Color.Gray)
@@ -351,6 +431,9 @@ fun TransfersScreen(queue: List<TransferItem>) {
                             Icon(Icons.Default.Photo, contentDescription = null, tint = AccentBlue)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.filename, fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                                item.errorMessage?.let {
+                                    Text(it, fontSize = 11.sp, color = StatusRed)
+                                }
                                 Text(item.status.name, fontSize = 11.sp, color = Color.Gray)
                             }
                             if (item.status == TransferStatus.UPLOADED_AND_VERIFIED) {
@@ -381,7 +464,6 @@ fun SettingsScreen(
     var endpoint by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var pairingCode by remember { mutableStateOf("") }
-    var directAddress by remember { mutableStateOf("") }
     var pairingMessage by remember { mutableStateOf("") }
     var pairingBusy by remember { mutableStateOf(false) }
     val pairingScope = rememberCoroutineScope()
@@ -406,28 +488,46 @@ fun SettingsScreen(
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = BgSecondary), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Pair directly with desktop", fontWeight = FontWeight.Bold, color = Color.White)
-                    OutlinedTextField(value = directAddress, onValueChange = { directAddress = it.take(1024) }, label = { Text("Computer HTTPS address") }, enabled = !pairingBusy, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Pair with Genie3D Desktop", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Scan the QR code in Genie3D on your computer, or enter the pairing code for a known computer.", fontSize = 12.sp, color = Color.Gray)
                     OutlinedTextField(
                         value = pairingCode,
-                        onValueChange = { pairingCode = it.take(2048) },
-                        label = { Text("PAIRING CODE OR LINK") },
+                        onValueChange = { value ->
+                            val trimmed = value.take(2048)
+                            pairingCode = if (trimmed.startsWith("https://")) trimmed else trimmed.uppercase()
+                        },
+                        label = { Text("XXXX-XXXX OR QR LINK") },
                         enabled = !pairingBusy,
                         singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold),
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(enabled = !pairingBusy && pairingCode.length >= 8, onClick = {
-                        pairingBusy = true
-                        pairingScope.launch {
-                            try {
-                                val paired = RemotePairingClient.pair(if (pairingCode.startsWith("https://")) pairingCode else "$directAddress $pairingCode") { number -> pairingMessage = "Check $number matches the desktop, then approve there." }
-                                NetworkService.shared.setDesktop(paired)
-                                pairingMessage = "Paired"
-                            } catch (failure: Exception) { pairingMessage = failure.message ?: "Pairing failed" }
-                            finally { pairingBusy = false }
+                    Button(
+                        enabled = !pairingBusy && pairingCode.length >= 8,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            pairingBusy = true
+                            pairingScope.launch {
+                                try {
+                                    val paired = RemotePairingClient.pair(pairingCode) { number ->
+                                        pairingMessage = "Check $number matches the desktop, then approve there."
+                                    }
+                                    NetworkService.shared.setDesktop(paired)
+                                    pairingMessage = "Paired"
+                                } catch (failure: Exception) {
+                                    pairingMessage = failure.message ?: "Pairing failed"
+                                } finally {
+                                    pairingBusy = false
+                                }
+                            }
                         }
-                    }) { Text(if (pairingBusy) "Waiting for desktop approval…" else "Pair") }
+                    ) {
+                        Text(if (pairingBusy) "Waiting for desktop approval…" else "Pair")
+                    }
                     if (pairingMessage.isNotEmpty()) Text(pairingMessage, color = Color.White)
                     HorizontalDivider()
                     Text("Existing local connection", fontWeight = FontWeight.Bold, color = Color.White)

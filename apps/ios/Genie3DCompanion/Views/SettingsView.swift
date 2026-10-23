@@ -8,7 +8,7 @@ public struct SettingsView: View {
     @State private var manualToken: String = ""
     @State private var showManualPairing: Bool = false
     @State private var pairingCode = ""
-    @State private var directAddress = ""
+    @State private var scannedInvitation = ""
     @State private var pairingMessage = ""
     @State private var pairingBusy = false
     
@@ -43,35 +43,33 @@ public struct SettingsView: View {
                                 networkService.forgetDesktop()
                             }
                         } else {
-                            TextField("Computer HTTPS address", text: $directAddress)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                                .disabled(pairingBusy)
-                            TextField("PAIRING CODE OR LINK", text: $pairingCode)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.system(size: 28, weight: .bold, design: .monospaced))
-                                .disabled(pairingBusy)
-                            Button(pairingBusy ? "Waiting for desktop approval…" : "Pair with desktop") {
-                                pairingBusy = true
-                                Task {
-                                    do {
-                                        let desktop = try await RemotePairingClient.pair(code: pairingCode.hasPrefix("https://") ? pairingCode : "\(directAddress) \(pairingCode)") { number in
-                                            pairingMessage = "Check \(number) matches your desktop, then approve there."
-                                        }
-                                        await MainActor.run { networkService.saveDesktop(desktop); pairingMessage = "Paired" }
-                                    } catch { await MainActor.run { pairingMessage = error.localizedDescription } }
-                                    await MainActor.run { pairingBusy = false }
-                                }
-                            }.disabled(pairingBusy || pairingCode.count < 8)
-                            if !pairingMessage.isEmpty { Text(pairingMessage).font(.callout).accessibilityLabel(pairingMessage) }
                             Button(action: { showScanner = true }) {
                                 HStack {
                                     Image(systemName: "qrcode.viewfinder")
                                     Text("Scan Pairing QR Code")
+                                        .fontWeight(.semibold)
                                 }
                             }
+                            .disabled(pairingBusy)
+                            TextField("XXXX-XXXX", text: $pairingCode)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                                .multilineTextAlignment(.center)
+                                .font(.system(size: 28, weight: .bold, design: .monospaced))
+                                .disabled(pairingBusy)
+                                .onChange(of: pairingCode) { _, value in
+                                    if !value.hasPrefix("https://") {
+                                        let upper = value.uppercased()
+                                        if upper != value { pairingCode = upper }
+                                        if !scannedInvitation.isEmpty && !scannedInvitation.contains("code=\(upper)") {
+                                            scannedInvitation = ""
+                                        }
+                                    }
+                                }
+                            Button(pairingBusy ? "Waiting for desktop approval…" : "Pair with desktop") {
+                                startPairing(scannedInvitation.isEmpty ? pairingCode : scannedInvitation)
+                            }.disabled(pairingBusy || pairingCode.count < 8)
+                            if !pairingMessage.isEmpty { Text(pairingMessage).font(.callout).accessibilityLabel(pairingMessage) }
                             Button(action: { showManualPairing.toggle() }) {
                                 HStack {
                                     Image(systemName: "pencil")
@@ -149,12 +147,30 @@ public struct SettingsView: View {
         }
     }
     
+    private func startPairing(_ input: String) {
+        guard !pairingBusy else { return }
+        pairingBusy = true
+        Task {
+            do {
+                let desktop = try await RemotePairingClient.pair(code: input) { number in
+                    pairingMessage = "Check \(number) matches your desktop, then approve there."
+                }
+                await MainActor.run { networkService.saveDesktop(desktop); pairingMessage = "Paired" }
+            } catch {
+                await MainActor.run { pairingMessage = error.localizedDescription }
+            }
+            await MainActor.run { pairingBusy = false }
+        }
+    }
+    
     private func handleScannedCode(_ code: String) {
         if let url = URL(string: code), let fragment = url.fragment,
            let components = URLComponents(string: "https://pair.invalid/?\(fragment)"),
            let value = components.queryItems?.first(where: { $0.name == "code" })?.value {
-            pairingCode = components.queryItems?.contains(where: { $0.name == "address" }) == true ? code : value
-            pairingMessage = "Tap Pair with desktop, then compare the matching number."
+            let hasAddress = components.queryItems?.contains(where: { $0.name == "address" }) == true
+            scannedInvitation = hasAddress ? code : ""
+            pairingCode = value.uppercased()
+            startPairing(hasAddress ? code : value)
             return
         }
         // Can be http://ip:port/#token=... or JSON pairing payload

@@ -13,6 +13,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -23,6 +27,8 @@ object PeerTransport {
     private val ready = CompletableDeferred<Unit>()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
     private var onNumber: ((String) -> Unit)? = null
+    private val httpsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val httpsTasks = ConcurrentHashMap<String, Job>()
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun initialize(context: Context) = withContext(Dispatchers.Main) {
         if (webView != null) return@withContext
@@ -45,6 +51,18 @@ object PeerTransport {
                         when (value.optString("type")) {
                             "ready" -> ready.complete(Unit)
                             "sas" -> post { onNumber?.invoke(value.getString("number")) }
+                            "https_cancel" -> post { httpsTasks.remove(value.getString("id"))?.cancel() }
+                            "https" -> post {
+                                val requestId = value.getString("id")
+                                if (httpsTasks.size < 16 && !httpsTasks.containsKey(requestId)) {
+                                    httpsTasks[requestId] = httpsScope.launch {
+                                        var result = JSONObject(); var failure = ""
+                                        try { result = PinnedHTTPS.request(value) } catch (e: Exception) { failure = e.message ?: "Private connection failed." }
+                                        finally { httpsTasks.remove(requestId) }
+                                        evaluateJavascript("window.geniePeer.resolveHttps(" + JSONObject.quote(requestId) + "," + result.toString() + "," + JSONObject.quote(failure) + ");", null)
+                                    }
+                                }
+                            }
                             else -> pending.remove(value.optString("id"))?.let { waiting ->
                                 if (value.has("error")) waiting.completeExceptionally(IllegalStateException(value.getString("error")))
                                 else waiting.complete(value.optJSONObject("result") ?: JSONObject())

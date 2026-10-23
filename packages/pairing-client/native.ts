@@ -1,27 +1,51 @@
 // Bundled into the existing native apps. No hosted JavaScript or separate VPN app.
 import { requestPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64 } from './client';
+import { PEER_SERVICE } from './peerDiscovery';
 import type { RemoteDevice } from './client';
+import type { KnownDirectComputer } from './directProtocol';
 const host = globalThis as typeof globalThis & {
   webkit?: { messageHandlers?: { geniePeer?: { postMessage: (value: unknown) => void } } };
   GenieNative?: { result: (text: string) => void };
   geniePeer?: unknown;
+  genieNativeHttps?: (url: string, pin: string, body: unknown, signal?: AbortSignal) => Promise<unknown>;
 };
 let active: RemoteDevice | null = null;
+let remembered: KnownDirectComputer | undefined;
 function emit(value: unknown): void {
   host.webkit?.messageHandlers?.geniePeer?.postMessage(value);
   host.GenieNative?.result(JSON.stringify(value));
 }
-async function execute(input: string | { action: string; record?: RemoteDevice; code?: string; command?: Record<string, unknown>; bytes?: string; name?: string }): Promise<unknown> {
+const httpsPending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; dispose: () => void }>();
+host.genieNativeHttps = (url, pin, body, signal) => new Promise((resolve, reject) => {
+  if (httpsPending.size >= 16) return reject(new Error('Connection busy. Retry shortly.'));
+  const id = crypto.randomUUID();
+  const cancel = () => { const request = httpsPending.get(id); if (!request) return; httpsPending.delete(id); request.dispose(); emit({ type: 'https_cancel', id }); reject(new Error('Connection request cancelled.')); };
+  const timer = setTimeout(cancel, 45000);
+  httpsPending.set(id, { resolve, reject, dispose: () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel); } });
+  signal?.addEventListener('abort', cancel, { once: true });
+  if (signal?.aborted) { cancel(); return; }
+  emit({ type: 'https', id, url, pin, body });
+});
+async function execute(input: string | { action: string; record?: RemoteDevice; known?: KnownDirectComputer; code?: string; command?: Record<string, unknown>; bytes?: string; name?: string }): Promise<unknown> {
   const request = typeof input === 'string' ? JSON.parse(input) : input;
   if (request.action === 'pair') {
-    const record = await requestPairing('', request.code || '', 'Genie3D Companion', number => emit({ type: 'sas', number }));
+    const known = request.known || remembered || (active ? { service: active.service, desktopPublicKey: active.desktopPublicKey, tlsPin: active.tlsPin } : undefined);
+    const code = request.code || '';
+    const isDirect = code.includes('address=') || /^https:\/\/\S+\s+/i.test(code.trim()) || Boolean(known?.service?.startsWith('direct:https://'));
+    const record = await requestPairing(isDirect ? '' : PEER_SERVICE, code, 'Genie3D Companion', number => emit({ type: 'sas', number }), undefined, known);
     active = record;
+    if (record.service.startsWith('direct:https://')) {
+      remembered = { service: record.service, desktopPublicKey: record.desktopPublicKey, ...(record.tlsPin ? { tlsPin: record.tlsPin } : {}) };
+    }
     return record;
   }
   if (request.action === 'forget') { if (active) closePeerSession(active.deviceId); active = null; return {}; }
-  if (!request.record || !request.record.service.startsWith('direct:https://')) throw new Error('Pair this phone again.');
+  if (!request.record || (!request.record.service.startsWith('direct:https://') && request.record.service !== PEER_SERVICE)) throw new Error('Pair this phone again.');
   if (active && active.deviceId !== request.record.deviceId) closePeerSession(active.deviceId);
   active = request.record;
+  if (active.service.startsWith('direct:https://')) {
+    remembered = { service: active.service, desktopPublicKey: active.desktopPublicKey, ...(active.tlsPin ? { tlsPin: active.tlsPin } : {}) };
+  }
   if (request.action === 'command') return remoteCommand(active!, request.command || {});
   if (request.action === 'upload') {
     if (typeof request.bytes !== 'string' || request.bytes.length > 44739244) throw new Error('Photo exceeds 32 MiB.');
@@ -30,6 +54,11 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
   throw new Error('Unknown peer operation.');
 }
 host.geniePeer = {
+  resolveHttps(id: string, result: unknown, error?: string) {
+    const request = httpsPending.get(id); if (!request) return;
+    httpsPending.delete(id); request.dispose();
+    if (error) request.reject(new Error(error)); else request.resolve(result);
+  },
   execute,
   invoke(input: string) {
     const request = JSON.parse(input);

@@ -7,6 +7,7 @@ import WebKit
     private var webView: WKWebView!
     private var ready = false
     private var startupError: String?
+    private var httpsTasks: [String: Task<Void, Never>] = [:]
     var onNumber: ((String) -> Void)?
     private override init() {
         super.init()
@@ -24,6 +25,16 @@ import WebKit
         guard let value = message.body as? [String: Any] else { return }
         if value["type"] as? String == "ready" { ready = true }
         if value["type"] as? String == "sas", let number = value["number"] as? String { onNumber?(number) }
+        if value["type"] as? String == "https_cancel", let id = value["id"] as? String { httpsTasks.removeValue(forKey: id)?.cancel() }
+        if value["type"] as? String == "https", let id = value["id"] as? String {
+            guard httpsTasks.count < 16, httpsTasks[id] == nil else { return }
+            httpsTasks[id] = Task { @MainActor in
+                var result: [String: Any] = [:]; var failure = ""
+                do { result = try await PinnedHTTPS.request(value) } catch { failure = error.localizedDescription }
+                self.httpsTasks.removeValue(forKey: id)
+                _ = try? await self.webView.callAsyncJavaScript("window.geniePeer.resolveHttps(id, result, error)", arguments: ["id": id, "result": result, "error": failure], in: nil, contentWorld: .page)
+            }
+        }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { startupError = error.localizedDescription }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { startupError = error.localizedDescription }

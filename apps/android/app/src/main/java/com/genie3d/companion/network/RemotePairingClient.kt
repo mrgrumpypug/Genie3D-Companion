@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
@@ -46,24 +47,47 @@ object RemotePairingClient {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
         return generator.generateKey()
     }
-    private fun save(record: JSONObject) {
+    private fun encryptPref(key: String, record: JSONObject) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, storageKey())
         val bytes = cipher.iv + cipher.doFinal(record.toString().toByteArray(Charsets.UTF_8))
-        check(context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).edit().putString("record", b64(bytes)).commit()) { "Could not remember pairing." }
+        check(context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).edit().putString(key, b64(bytes)).commit()) { "Could not remember pairing." }
     }
-    private fun load(): JSONObject? = try {
-        val text = context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).getString("record", null)
+    private fun decryptPref(key: String): JSONObject? = try {
+        val text = context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).getString(key, null)
         if (text == null) null else {
             val bytes = un64(text); val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, storageKey(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
             JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8))
         }
     } catch (_: Exception) { null }
+    private fun save(record: JSONObject) = encryptPref("record", record)
+    private fun load(): JSONObject? = decryptPref("record")
+    private fun saveKnown(peerRecord: JSONObject) {
+        val known = JSONObject()
+            .put("service", peerRecord.optString("service"))
+            .put("desktopPublicKey", peerRecord.optString("desktopPublicKey"))
+        val pin = peerRecord.optString("tlsPin")
+        if (pin.isNotEmpty()) known.put("tlsPin", pin)
+        encryptPref("known", known)
+    }
+    private fun loadKnown(): JSONObject? {
+        load()?.optJSONObject("peerRecord")?.let { peer ->
+            val service = peer.optString("service")
+            val desktopKey = peer.optString("desktopPublicKey")
+            if (service.isNotEmpty() && desktopKey.isNotEmpty()) {
+                return JSONObject().put("service", service).put("desktopPublicKey", desktopKey).apply {
+                    val pin = peer.optString("tlsPin")
+                    if (pin.isNotEmpty()) put("tlsPin", pin)
+                }
+            }
+        }
+        return decryptPref("known")
+    }
     fun forget() {
         if (::context.isInitialized) kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch { try { PeerTransport.execute(context, JSONObject().put("action", "forget")) } catch (_: Exception) {} }
         load()?.optString("alias")?.let { if (it.isNotEmpty()) store.deleteEntry(it) }
-        if (::context.isInitialized) context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).edit().clear().apply()
+        if (::context.isInitialized) context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).edit().remove("record").apply()
     }
     private val legacyTransportEnabled = false
     private suspend fun request(service: String, path: String, token: String = "", body: JSONObject? = null, method: String? = null): JSONObject = withContext(Dispatchers.IO) {
@@ -94,17 +118,18 @@ object RemotePairingClient {
         return SecretKeySpec(hmac(prk, "genie3d-v2:$direction".toByteArray(Charsets.UTF_8) + byteArrayOf(1)), "AES")
     }
     suspend fun pair(code: String, onNumber: (String) -> Unit): PairedDesktop {
-        val record = PeerTransport.execute(context, JSONObject().put("action", "pair").put("code", code), onNumber)
-        check(record.getString("service").startsWith("direct:https://") && record.has("identity"))
+        val payload = JSONObject().put("action", "pair").put("code", code)
+        loadKnown()?.let { payload.put("known", it) }
+        val record = PeerTransport.execute(context, payload, onNumber)
+        val service = record.optString("service")
+        check((service.startsWith("direct:https://") || service == "peer://genie3d-v1") && record.has("identity"))
         save(JSONObject().put("peerRecord", record))
-        return PairedDesktop(record.getString("deviceId"), "Genie3D Desktop", record.getString("service"), record.getString("desktopPublicKey"), "", remote = true)
+        if (service.startsWith("direct:https://")) saveKnown(record)
+        return PairedDesktop(record.getString("deviceId"), "Genie3D Desktop", service, record.getString("desktopPublicKey"), "", remote = true)
     }
     private suspend fun pairLegacy(code: String, onNumber: (String) -> Unit): PairedDesktop {
         if (BuildConfig.PAIRING_SERVICE_URL.isBlank()) {
-            val record = PeerTransport.execute(context, JSONObject().put("action", "pair").put("code", code), onNumber)
-            check(record.getString("service").startsWith("direct:https://") && record.has("identity"))
-            save(JSONObject().put("peerRecord", record))
-            return PairedDesktop(record.getString("deviceId"), "Genie3D Desktop", record.getString("service"), record.getString("desktopPublicKey"), "", remote = true)
+            return pair(code, onNumber)
         }
         val alias = "genie_remote_" + UUID.randomUUID().toString()
         try {
@@ -165,13 +190,32 @@ object RemotePairingClient {
         }
         error("Desktop did not respond. Keep Genie 3D open and try again.")
     }
-    suspend fun upload(file: File, name: String) = withContext(Dispatchers.IO) {
+    suspend fun startGeneration(transfers: List<String>): String = withContext(Dispatchers.IO) {
+        val record = load() ?: error("Pair this phone again.")
+        val array = JSONArray().apply { transfers.forEach { put(it) } }
+        val result = command(record, JSONObject().put("type", "start_generation").put("transfers", array))
+        val id = result.optString("jobId", "")
+        check(id.isNotEmpty()) { "Desktop did not confirm a generation job." }
+        id
+    }
+    suspend fun jobStatus(id: String): JSONObject = withContext(Dispatchers.IO) {
+        val record = load() ?: error("Pair this phone again.")
+        command(record, JSONObject().put("type", "job_status").put("jobId", id))
+    }
+    suspend fun upload(file: File, name: String): String = withContext(Dispatchers.IO) {
         val record = load() ?: error("Pair this phone again.")
         require(file.length() in 1..33554432L) { "Image must be at most 32 MiB." }
-        if (record.has("peerRecord")) return@withContext PeerTransport.execute(context, JSONObject().put("action", "upload").put("record", record.getJSONObject("peerRecord")).put("bytes", b64(file.readBytes())).put("name", name))
+        if (record.has("peerRecord")) {
+            val receipt = PeerTransport.execute(context, JSONObject().put("action", "upload").put("record", record.getJSONObject("peerRecord")).put("bytes", b64(file.readBytes())).put("name", name))
+            val transfer = receipt.optString("transfer", "")
+            check(transfer.isNotEmpty()) { "Desktop did not verify this photo." }
+            return@withContext transfer
+        }
         val bytes = file.readBytes(); val transfer = UUID.randomUUID().toString()
         command(record, JSONObject().put("type", "begin").put("transfer", transfer).put("name", name).put("mime", "image/jpeg").put("size", bytes.size).put("digest", b64(MessageDigest.getInstance("SHA-256").digest(bytes))))
         for (offset in bytes.indices step 393216) command(record, JSONObject().put("type", "chunk").put("transfer", transfer).put("offset", offset).put("bytes", b64(bytes.copyOfRange(offset, minOf(offset + 393216, bytes.size)))))
-        command(record, JSONObject().put("type", "finish").put("transfer", transfer))
+        val receipt = command(record, JSONObject().put("type", "finish").put("transfer", transfer))
+        check(receipt.optBoolean("stored") && receipt.optString("transfer") == transfer) { "Desktop did not confirm this photo." }
+        transfer
     }
 }

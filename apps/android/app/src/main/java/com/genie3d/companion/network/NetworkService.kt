@@ -9,7 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.genie3d.companion.storage.KeystoreHelper
 import okhttp3.*
@@ -19,6 +22,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class NetworkService private constructor() {
@@ -44,6 +48,18 @@ class NetworkService private constructor() {
     private val _uploadQueue = MutableStateFlow<List<TransferItem>>(emptyList())
     val uploadQueue: StateFlow<List<TransferItem>> = _uploadQueue
 
+    private val _generationMessage = MutableStateFlow("")
+    val generationMessage: StateFlow<String> = _generationMessage
+
+    private val _generationProgress = MutableStateFlow(0f)
+    val generationProgress: StateFlow<Float> = _generationProgress
+
+    private val _generationRunning = MutableStateFlow(false)
+    val generationRunning: StateFlow<Boolean> = _generationRunning
+
+    private val verifiedTransfers = ConcurrentHashMap<String, String>()
+    private var generationJob: Job? = null
+
     private var heartbeatRunnable: Runnable? = null
     private var isUploading = false
     private val remoteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -53,6 +69,12 @@ class NetworkService private constructor() {
 
     fun setDesktop(desktop: PairedDesktop?) {
         if (desktop == null) {
+            generationJob?.cancel()
+            generationJob = null
+            verifiedTransfers.clear()
+            _generationRunning.value = false
+            _generationMessage.value = ""
+            _generationProgress.value = 0f
             if (_currentDesktop.value?.remote == true) RemotePairingClient.forget()
             persistence?.clearDesktop()
         } else persistence?.saveDesktop(desktop)
@@ -153,6 +175,69 @@ class NetworkService private constructor() {
         }
     }
 
+    fun startRemoteGeneration() {
+        if (_generationRunning.value || _currentDesktop.value?.remote != true || !_connectionState.value.isConnected) return
+        val transfers = _uploadQueue.value
+            .filter { it.status == TransferStatus.UPLOADED_AND_VERIFIED }
+            .mapNotNull { verifiedTransfers[it.id] }
+        if (transfers.isEmpty()) {
+            _generationMessage.value = "Transfer photos before starting generation."
+            return
+        }
+        _generationRunning.value = true
+        _generationProgress.value = 0f
+        _generationMessage.value = "Submitting to desktop…"
+        generationJob = remoteScope.launch {
+            try {
+                val jobId = RemotePairingClient.startGeneration(transfers)
+                while (isActive) {
+                    val status = RemotePairingClient.jobStatus(jobId)
+                    val progress = (status.optDouble("progressPercent", 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat()
+                    _generationProgress.value = progress
+                    val state = status.optString("state", "unknown")
+                    _generationMessage.value = "Desktop generation: ${(progress * 100).toInt()}%"
+                    if (state == "completed") {
+                        _generationMessage.value = "Completed. Open the result on the desktop."
+                        break
+                    }
+                    if (state == "failed" || state == "unknown") {
+                        val errorText = status.optString("error", "")
+                        _generationMessage.value = if (errorText.isNotEmpty()) errorText else "Progress unavailable. Check the desktop."
+                        break
+                    }
+                    delay(3000)
+                }
+            } catch (failure: Exception) {
+                _generationMessage.value = "${failure.message ?: "Generation failed."} Check the desktop before starting another job."
+            } finally {
+                _generationRunning.value = false
+            }
+        }
+    }
+
+    fun beginNewBatch() {
+        if (_generationRunning.value || _uploadQueue.value.any { it.status == TransferStatus.UPLOADING }) return
+        _uploadQueue.value = emptyList()
+        verifiedTransfers.clear()
+        _generationMessage.value = ""
+        _generationProgress.value = 0f
+    }
+
+    fun retryFailedTransfers() {
+        var changed = false
+        for (item in _uploadQueue.value) {
+            if (item.status == TransferStatus.FAILED) {
+                item.status = TransferStatus.PENDING
+                item.errorMessage = null
+                changed = true
+            }
+        }
+        if (changed) {
+            triggerQueueUpdate()
+            processNextQueueItem()
+        }
+    }
+
     fun enqueuePhoto(file: File, filename: String, metadata: CapturedFrameMetadata?) {
         val sha256 = calculateSha256(file)
         val item = TransferItem(
@@ -180,7 +265,8 @@ class NetworkService private constructor() {
         if (desktop.remote) {
             remoteScope.launch {
                 try {
-                    RemotePairingClient.upload(item.localFile, item.filename)
+                    val transfer = RemotePairingClient.upload(item.localFile, item.filename)
+                    verifiedTransfers[item.id] = transfer
                     item.status = TransferStatus.UPLOADED_AND_VERIFIED
                     item.progress = 1.0f
                 } catch (failure: Exception) {

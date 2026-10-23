@@ -84,11 +84,12 @@ export class DiscoveryRoom {
     try {
       const now = Math.floor(Date.now() / 1000);
       if (now - this.windowAt >= 30) { this.windowAt = now; this.windowFrames = 0; }
-      if (++this.windowFrames > 120) return;
-      if (this.closed || event?.kind !== KIND || event.pubkey !== this.publicKey || !Number.isInteger(event.created_at) || Math.abs(event.created_at - now) > 120
-        || typeof event.content !== 'string' || event.content.length > 50000 || this.seen.has(event.id) || !verifyEvent(event)) return;
+      if (this.closed || event?.kind !== KIND || event.pubkey !== this.publicKey || typeof event.id !== 'string' || this.seen.has(event.id)) return;
+      if (++this.windowFrames > 600) return;
+      if (!Number.isInteger(event.created_at) || Math.abs(event.created_at - now) > 120
+        || typeof event.content !== 'string' || event.content.length > 50000 || !verifyEvent(event)) return;
       for (const [id, expiry] of this.seen) if (expiry < now) this.seen.delete(id);
-      if (this.seen.size >= 256) return;
+      if (this.seen.size >= 1024) return;
       this.seen.set(event.id, now + 120);
       const data = un64(event.content);
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: encoder.encode(this.publicKey) }, this.aes, data.subarray(12));
