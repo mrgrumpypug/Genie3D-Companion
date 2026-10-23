@@ -4,6 +4,34 @@
 
 It turns your smartphone into an intelligent, guided 3D photogrammetry and scanning camera with automatic exposure, blur filtering, motion-delta shutter, and reliable resumable transfer directly into your desktop reconstruction projects.
 
+## Current default: the desktop is the server
+
+Empty GENIE_PAIRING_SERVICE_URL selects the embedded peer mode. The PC generates
+the uppercase QR/code locally, approves the actual P256 safety number and serves
+photos/commands over encrypted RTC. This reuses the existing RTC/STUN work, adding
+the missing introduction and remembered reconnect. Customers do not deploy a Genie
+HTTP server, install Docker, install a separate VPN app or configure a domain.
+
+Encrypted ephemeral pairing/SDP introductions use public Nostr relays
+(damus/nos.lol/primal) and existing Google/Cloudflare STUN. These are real external
+dependencies; relays see IP/timing and might retain ciphertext. Photos/application
+commands do not enter discovery. No production TURN fallback is configured;
+networks blocking direct RTC fail truthfully. Physical cellular is unproven.
+
+Native SwiftUI/Compose and platform secure storage remain. An internal bundled
+WKWebView/WebView runs the shared engine, with no replacement UI or downloaded
+scripts. Deliberately configured HTTPS mode remains for legacy compatibility.
+Earlier hosted-service activation notes below are historical, not a prerequisite
+for the current default.
+
+Verified71641a3: [PWA](https://github.com/mrgrumpypug/Genie3D-Companion/actions/runs/39887934092),
+[unsigned IPA](https://github.com/mrgrumpypug/Genie3D-Companion/actions/runs/39887934061),
+[debug APK](https://github.com/mrgrumpypug/Genie3D-Companion/actions/runs/39887934095).
+PWA: https://mrgrumpypug.github.io/Genie3D-Companion-Pages/ .
+Actual browser public discovery/direct RTC/SAS/two synthetic photos/reconnect/revoke
+passed on one computer. Physical native/cellular/GPU acceptance remains unrun;
+the IPA requires signing. Source repository remains private.
+
 ## Components
 
 - **`apps/ios/`**: Native iOS application built in Swift & SwiftUI with ARKit 6 visual-inertial tracking (iPhone 11 Pro baseline).
