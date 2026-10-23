@@ -104,6 +104,10 @@ public struct TransfersView: View {
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("New Batch") { networkService.beginNewBatch() }
+                        .disabled(networkService.generationRunning || networkService.uploadQueue.contains { $0.status == .uploading } || networkService.uploadQueue.isEmpty)
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Retry Failed") {
                         for i in 0..<networkService.uploadQueue.count {

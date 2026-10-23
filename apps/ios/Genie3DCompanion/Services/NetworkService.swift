@@ -161,6 +161,12 @@ public final class NetworkService: ObservableObject {
     }
 
     // MARK: - Queue & Upload
+
+    @MainActor public func beginNewBatch() {
+        guard !generationRunning, !uploadQueue.contains(where: { $0.status == .uploading }) else { return }
+        uploadQueue.removeAll(); verifiedTransfers.removeAll()
+        generationMessage = ""; generationProgress = 0
+    }
     
     public func enqueuePhoto(fileURL: URL, filename: String, metadata: CapturedFrameMetadata?) {
         guard let data = try? Data(contentsOf: fileURL) else { return }

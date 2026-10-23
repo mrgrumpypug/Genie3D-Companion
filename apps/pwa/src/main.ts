@@ -135,6 +135,7 @@ class CompanionApp {
     `;
 
     this.bindEvents();
+    this.renderQueue();
   }
 
   private async startCamera(facingMode: 'environment' | 'user' = 'environment'): Promise<void> {
@@ -424,6 +425,8 @@ class CompanionApp {
 
     const pending = this.queue.filter(q => q.status === 'pending' || q.status === 'uploading').length;
     const verified = this.queue.filter(q => q.status === 'uploaded_and_verified').length;
+    const retry = document.getElementById('btn-retry-failed') as HTMLButtonElement | null;
+    if (retry) retry.disabled = !this.queue.some(item => item.status === 'failed');
     if (badge) badge.textContent = `${pending} pending`;
     const homeQueue = document.getElementById("home-queue");
     if (homeQueue) homeQueue.textContent = `${pending} pending · ${verified} verified`;
