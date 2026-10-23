@@ -36,11 +36,7 @@ export class ApiService {
 
   static async fetchProjects(device: PairedDeviceRecord): Promise<ProjectInfo[]> {
     if (device.remote) {
-      try {
-        const res = await remoteCommand(device.remote, { type: 'list_projects' });
-        if (Array.isArray(res?.projects)) return res.projects;
-      } catch {}
-      return [];
+      return []; // Project assignment stays on desktop in Light.
     }
     const response = await fetch(`${device.desktopEndpoint}/api/v1/projects`, {
       headers: {

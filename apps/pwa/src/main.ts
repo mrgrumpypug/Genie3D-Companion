@@ -165,26 +165,17 @@ class CompanionApp {
     if (!isHeic && ['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
       return file;
     }
+    const loadImage = () => new Promise<HTMLImageElement>((resolve, reject) => { const image = new Image(); const url = URL.createObjectURL(file); image.onload = () => { URL.revokeObjectURL(url); resolve(image); }; image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image decoding unavailable.')); }; image.src = url; });
     try {
       let source: any;
       if (typeof createImageBitmap !== 'undefined') {
         try {
           source = await createImageBitmap(file, { imageOrientation: 'from-image' });
         } catch {
-          source = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const img = new Image();
-            img.onload = () => resolve(img);
-            img.onerror = reject;
-            img.src = URL.createObjectURL(file);
-          });
+          source = await loadImage();
         }
       } else {
-        source = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => resolve(img);
-          img.onerror = reject;
-          img.src = URL.createObjectURL(file);
-        });
+        source = await loadImage();
       }
       const maxEdge = 2400;
       const w = source.width || source.naturalWidth;
@@ -219,7 +210,7 @@ class CompanionApp {
     document.getElementById('btn-reconnect')?.addEventListener('click', () => this.stateMachine.connect());
     document.getElementById('btn-forget')?.addEventListener('click', () => { StorageService.clearPairedDevice(); location.reload(); });
     document.getElementById('btn-retry-failed')?.addEventListener('click', () => { for (const item of this.queue) if (item.status === 'failed') { item.status = 'pending'; item.errorMessage = undefined; } this.renderQueue(); void this.processQueue(); });
-    document.getElementById('btn-new-batch')?.addEventListener('click', () => { if (this.isProcessingQueue || this.jobPollingTimer) return; for (const item of this.queue) URL.revokeObjectURL(item.previewUrl); this.queue = []; this.renderQueue(); });
+    document.getElementById('btn-new-batch')?.addEventListener('click', () => { if (this.isProcessingQueue || this.jobPollingTimer || (document.getElementById('btn-start-generation') as HTMLButtonElement)?.disabled) return; for (const item of this.queue) URL.revokeObjectURL(item.previewUrl); this.queue = []; this.renderQueue(); });
     let facing: 'environment' | 'user' = 'environment';
     document.getElementById('btn-camera-toggle')?.addEventListener('click', () => { facing = facing === 'environment' ? 'user' : 'environment'; void this.startCamera(facing); });
     const btnShutter = document.getElementById('btn-shutter');
@@ -376,8 +367,9 @@ class CompanionApp {
       this.projects = await ApiService.fetchProjects(dev);
       const select = document.getElementById('project-select') as HTMLSelectElement;
       const badge = document.getElementById('project-count-badge');
-      if (badge) badge.textContent = `${this.projects.length} project(s)`;
+      if (badge) badge.textContent = dev.remote ? 'Managed on desktop' : `${this.projects.length} project(s)`;
       if (select) {
+        select.disabled = Boolean(dev.remote);
         select.innerHTML = '<option value="">Default Intake</option>' +
           this.projects.map(p => `<option value="${escapeText(p.id)}">${escapeText(p.name)} (${p.photoCount} photos)</option>`).join('');
       }

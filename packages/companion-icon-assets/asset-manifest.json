@@ -1,0 +1,232 @@
+{
+  "source": {
+    "path": "source/app-icon-square.svg",
+    "sha256": "47d6ad5196f54a1aa7b868d95b21d8171ddaf64fb0051f00ffdd56a3cf23cd9a",
+    "originalFilename": "halftone-sphere-app-icon final square.svg"
+  },
+  "generator": {
+    "sharp": "0.35.5",
+    "vips": "8.18.7"
+  },
+  "geometry": {
+    "canvas": 4267,
+    "sphereDiameterFraction": 0.657209280524959,
+    "pwaSafeDiameterFraction": 0.8,
+    "androidForegroundScale": 0.912951198012204,
+    "androidSphereDiameterFraction": 0.6,
+    "androidSafeDiameterFraction": 0.6111111111111112
+  },
+  "assets": [
+    {
+      "path": "pwa/icon-192.png",
+      "size": 192,
+      "opaque": true,
+      "sha256": "1609dd87d23693fc09d02d47acd3a51f605199f21c694890d9690e683ab94fce"
+    },
+    {
+      "path": "pwa/icon-maskable-192.png",
+      "size": 192,
+      "opaque": true,
+      "sha256": "1609dd87d23693fc09d02d47acd3a51f605199f21c694890d9690e683ab94fce"
+    },
+    {
+      "path": "pwa/icon-512.png",
+      "size": 512,
+      "opaque": true,
+      "sha256": "5a8f5f905278d4d18cc9e1b69135e5fdb5ca18ad414fd28a23291cc1210b5b57"
+    },
+    {
+      "path": "pwa/icon-maskable-512.png",
+      "size": 512,
+      "opaque": true,
+      "sha256": "5a8f5f905278d4d18cc9e1b69135e5fdb5ca18ad414fd28a23291cc1210b5b57"
+    },
+    {
+      "path": "pwa/apple-touch-icon.png",
+      "size": 180,
+      "opaque": true,
+      "sha256": "e0f913418c06baba24c5f3f5967bee4a0515857e43485179f9dbd422b8f2c314"
+    },
+    {
+      "path": "pwa/favicon-16.png",
+      "size": 16,
+      "opaque": true,
+      "sha256": "90b57217b7d2449b2b7c98e7f390cf3793e8b8869393c9b125d6581defb221fb"
+    },
+    {
+      "path": "pwa/favicon-32.png",
+      "size": 32,
+      "opaque": true,
+      "sha256": "52246accd843dd6b79bfd67e9db008f741a522869e63dc94d153e8305ada2cd2"
+    },
+    {
+      "path": "pwa/favicon-48.png",
+      "size": 48,
+      "opaque": true,
+      "sha256": "fc34bc97c4b757ed2ed72967c14f88a6002aecbfa446ae3381bd02d62d97c345"
+    },
+    {
+      "path": "ios/AppIcon.appiconset/AppIcon-1024.png",
+      "size": 1024,
+      "opaque": true,
+      "sha256": "bae4e58aa1f33293793d10ea9c3de006500271b739077402e7f919f2705a9a34"
+    },
+    {
+      "path": "android/res/mipmap-mdpi/ic_launcher_foreground.png",
+      "size": 108,
+      "opaque": false,
+      "sha256": "5cbc9c967eeb6d6726e20eeab1b4eadf9849acd03f8b35cdbd0c5930de57376e"
+    },
+    {
+      "path": "android/res/mipmap-mdpi/ic_launcher.png",
+      "size": 48,
+      "opaque": true,
+      "sha256": "fc34bc97c4b757ed2ed72967c14f88a6002aecbfa446ae3381bd02d62d97c345"
+    },
+    {
+      "path": "android/res/mipmap-hdpi/ic_launcher_foreground.png",
+      "size": 162,
+      "opaque": false,
+      "sha256": "971dbbd7bb536a132ac35ffa894729b4a65a26c7d7665db56ee8b8d915ce9ff6"
+    },
+    {
+      "path": "android/res/mipmap-hdpi/ic_launcher.png",
+      "size": 72,
+      "opaque": true,
+      "sha256": "d03a6fff433de127f0c99ba24aba0a1b8b84bab58180dca1f21cd1984413f805"
+    },
+    {
+      "path": "android/res/mipmap-xhdpi/ic_launcher_foreground.png",
+      "size": 216,
+      "opaque": false,
+      "sha256": "0109c78e63bdc2c50498ceb6b9c7e44ff660825a40bbe5553d4fb60414c8a2de"
+    },
+    {
+      "path": "android/res/mipmap-xhdpi/ic_launcher.png",
+      "size": 96,
+      "opaque": true,
+      "sha256": "902b6edafc4599cb511477432f0a61f3d3e39b5678b4881ae6240ec18a7ae9ed"
+    },
+    {
+      "path": "android/res/mipmap-xxhdpi/ic_launcher_foreground.png",
+      "size": 324,
+      "opaque": false,
+      "sha256": "2c9d95025293b7eaefbfbc55008877e5751e2bd0464e0af3efd2bdf1d8ea2561"
+    },
+    {
+      "path": "android/res/mipmap-xxhdpi/ic_launcher.png",
+      "size": 144,
+      "opaque": true,
+      "sha256": "a1d8a8b2edd92c01a1343545d40d5a3e5dddf08359f851ccbf57cfc9206cc319"
+    },
+    {
+      "path": "android/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
+      "size": 432,
+      "opaque": false,
+      "sha256": "5412be64a535ba81874e43fa272324e055f91d83b0ec5c188fbba948ae6397f4"
+    },
+    {
+      "path": "android/res/mipmap-xxxhdpi/ic_launcher.png",
+      "size": 192,
+      "opaque": true,
+      "sha256": "1609dd87d23693fc09d02d47acd3a51f605199f21c694890d9690e683ab94fce"
+    }
+  ],
+  "validation": [
+    {
+      "path": "pwa/icon-192.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "pwa/icon-maskable-192.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "pwa/icon-512.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "pwa/icon-maskable-512.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "pwa/apple-touch-icon.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "pwa/favicon-16.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "pwa/favicon-32.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "pwa/favicon-48.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "ios/AppIcon.appiconset/AppIcon-1024.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-mdpi/ic_launcher_foreground.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-mdpi/ic_launcher.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-hdpi/ic_launcher_foreground.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-hdpi/ic_launcher.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-xhdpi/ic_launcher_foreground.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-xhdpi/ic_launcher.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-xxhdpi/ic_launcher_foreground.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-xxhdpi/ic_launcher.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
+      "dimensions": true,
+      "alpha": true
+    },
+    {
+      "path": "android/res/mipmap-xxxhdpi/ic_launcher.png",
+      "dimensions": true,
+      "alpha": true
+    }
+  ]
+}

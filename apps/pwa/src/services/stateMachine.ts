@@ -98,6 +98,8 @@ export class ConnectionStateMachine {
       } else {
         if (this.currentStatus === 'reconnecting' || (this.pairedDevice.remote && this.currentStatus === 'paired_offline')) {
           this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');
+        } else if (this.currentStatus === 'connected_remote') {
+          this.transition('connected_remote');
         }
       }
       } finally { this.checkingHeartbeat = false; }
