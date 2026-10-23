@@ -83,6 +83,7 @@ public struct TransfersView: View {
                 }.padding().frame(maxWidth: .infinity).background(Color(red: 11/255, green: 16/255, blue: 32/255))
             }
             .onChange(of: selectedPhotos) { _, photos in
+                guard !photos.isEmpty else { return }
                 Task { @MainActor in
                     importError = ""
                     for photo in photos {
