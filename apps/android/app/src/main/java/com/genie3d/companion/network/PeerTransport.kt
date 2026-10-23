@@ -1,0 +1,76 @@
+package com.genie3d.companion.network
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.WebViewAssetLoader
+import java.io.ByteArrayInputStream
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+// Fixed app-owned assets only. The native UI, camera and encrypted Keystore remain native.
+object PeerTransport {
+    private var webView: WebView? = null
+    private val ready = CompletableDeferred<Unit>()
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
+    private var onNumber: ((String) -> Unit)? = null
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun initialize(context: Context) = withContext(Dispatchers.Main) {
+        if (webView != null) return@withContext
+        val loader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context.applicationContext)).build()
+        webView = WebView(context.applicationContext).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                    loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+            addJavascriptInterface(object {
+                @JavascriptInterface fun result(text: String) {
+                    try {
+                        val value = JSONObject(text)
+                        when (value.optString("type")) {
+                            "ready" -> ready.complete(Unit)
+                            "sas" -> post { onNumber?.invoke(value.getString("number")) }
+                            else -> pending.remove(value.optString("id"))?.let { waiting ->
+                                if (value.has("error")) waiting.completeExceptionally(IllegalStateException(value.getString("error")))
+                                else waiting.complete(value.optJSONObject("result") ?: JSONObject())
+                            }
+                        }
+                    } catch (_: Exception) { /* Invalid bridge data cannot enter application state. */ }
+                }
+            }, "GenieNative")
+            loadUrl("https://appassets.androidplatform.net/assets/peer/index.html")
+        }
+    }
+    suspend fun execute(context: Context, request: JSONObject, number: ((String) -> Unit)? = null): JSONObject {
+        initialize(context)
+        withTimeout(25000) { ready.await() }
+        val id = UUID.randomUUID().toString()
+        val response = CompletableDeferred<JSONObject>(); pending[id] = response
+        try {
+            withContext(Dispatchers.Main) {
+                if (request.optString("action") == "pair") onNumber = number
+                request.put("id", id)
+                webView!!.evaluateJavascript("window.geniePeer.invoke(" + JSONObject.quote(request.toString()) + ");", null)
+            }
+            return withTimeout(150000) { response.await() }
+        } finally {
+            pending.remove(id)
+            if (request.optString("action") == "pair") withContext(Dispatchers.Main) { onNumber = null }
+        }
+    }
+}

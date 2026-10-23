@@ -8,6 +8,7 @@ import com.genie3d.companion.BuildConfig
 import com.genie3d.companion.data.PairedDesktop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -60,6 +61,7 @@ object RemotePairingClient {
         }
     } catch (_: Exception) { null }
     fun forget() {
+        if (::context.isInitialized) kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch { try { PeerTransport.execute(context, JSONObject().put("action", "forget")) } catch (_: Exception) {} }
         load()?.optString("alias")?.let { if (it.isNotEmpty()) store.deleteEntry(it) }
         if (::context.isInitialized) context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).edit().clear().apply()
     }
@@ -90,6 +92,12 @@ object RemotePairingClient {
         return SecretKeySpec(hmac(prk, "genie3d-v2:$direction".toByteArray(Charsets.UTF_8) + byteArrayOf(1)), "AES")
     }
     suspend fun pair(code: String, onNumber: (String) -> Unit): PairedDesktop {
+        if (BuildConfig.PAIRING_SERVICE_URL.isBlank()) {
+            val record = PeerTransport.execute(context, JSONObject().put("action", "pair").put("code", code), onNumber)
+            check(record.getString("service") == "peer://genie3d-v1" && record.has("identity"))
+            save(JSONObject().put("peerRecord", record))
+            return PairedDesktop(record.getString("deviceId"), "Genie3D Desktop", "peer://genie3d-v1", record.getString("desktopPublicKey"), "", remote = true)
+        }
         val alias = "genie_remote_" + UUID.randomUUID().toString()
         try {
             // Software ECDH is supported on API 30; the persisted record is encrypted
@@ -123,6 +131,7 @@ object RemotePairingClient {
         r != null && command(r, JSONObject().put("type", "ping")).optBoolean("connected")
     } catch (_: Exception) { false }
     private suspend fun command(record: JSONObject, value: JSONObject): JSONObject {
+        if (record.has("peerRecord")) return PeerTransport.execute(context, JSONObject().put("action", "command").put("record", record.getJSONObject("peerRecord")).put("command", value))
         val id = UUID.randomUUID().toString().replace("-", "")
         val device = record.getString("deviceId"); val service = record.getString("service"); val token = record.getString("deviceToken")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -151,6 +160,7 @@ object RemotePairingClient {
     suspend fun upload(file: File, name: String) = withContext(Dispatchers.IO) {
         val record = load() ?: error("Pair this phone again.")
         require(file.length() in 1..33554432L) { "Image must be at most 32 MiB." }
+        if (record.has("peerRecord")) return@withContext PeerTransport.execute(context, JSONObject().put("action", "upload").put("record", record.getJSONObject("peerRecord")).put("bytes", b64(file.readBytes())).put("name", name))
         val bytes = file.readBytes(); val transfer = UUID.randomUUID().toString()
         command(record, JSONObject().put("type", "begin").put("transfer", transfer).put("name", name).put("mime", "image/jpeg").put("size", bytes.size).put("digest", b64(MessageDigest.getInstance("SHA-256").digest(bytes))))
         for (offset in bytes.indices step 393216) command(record, JSONObject().put("type", "chunk").put("transfer", transfer).put("offset", offset).put("bytes", b64(bytes.copyOfRange(offset, minOf(offset + 393216, bytes.size)))))

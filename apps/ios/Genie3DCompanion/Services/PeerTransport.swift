@@ -1,0 +1,44 @@
+import Foundation
+import WebKit
+
+// Internal transport only. Native SwiftUI and camera/AR interactions are preserved.
+@MainActor final class PeerTransport: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    static let shared = PeerTransport()
+    private var webView: WKWebView!
+    private var ready = false
+    private var startupError: String?
+    var onNumber: ((String) -> Void)?
+    private override init() {
+        super.init()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(self, name: "geniePeer")
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = self
+        guard let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "PeerAssets") ?? Bundle.main.url(forResource: "index", withExtension: "html") else {
+            startupError = "The bundled peer engine is missing. Install the latest Companion build."; return
+        }
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let value = message.body as? [String: Any] else { return }
+        if value["type"] as? String == "ready" { ready = true }
+        if value["type"] as? String == "sas", let number = value["number"] as? String { onNumber?(number) }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { startupError = error.localizedDescription }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { startupError = error.localizedDescription }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(navigationAction.request.url?.isFileURL == true ? .allow : .cancel)
+    }
+    func execute(_ request: [String: Any]) async throws -> [String: Any] {
+        for _ in 0..<100 {
+            if ready { break }
+            if let failure = startupError { throw NSError(domain: "GeniePeer", code: 1, userInfo: [NSLocalizedDescriptionKey: failure]) }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        guard ready else { throw NSError(domain: "GeniePeer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Peer engine did not start. Retry or reopen Companion."]) }
+        let response = try await webView.callAsyncJavaScript("return await window.geniePeer.execute(request)", arguments: ["request": request], in: nil, contentWorld: .page)
+        guard let result = response as? [String: Any] else { throw NSError(domain: "GeniePeer", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid peer engine response."]) }
+        return result
+    }
+}

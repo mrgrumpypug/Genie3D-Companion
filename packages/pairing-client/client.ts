@@ -1,3 +1,4 @@
+import { DiscoveryRoom, PEER_SERVICE, codeSecret } from './peerDiscovery.ts';
 // Protocol v2. Mirrored into desktop src/features/phone/remoteClient.ts and packages/pairing-client/client.ts.
 // P-256 ECDH -> HKDF-SHA256 -> direction-specific AES-256-GCM.
 // Compare the six-digit SAS on BOTH devices before desktop approval.
@@ -76,6 +77,7 @@ export async function decrypt(identity: Identity, peer: string, device: string, 
   return JSON.parse(new TextDecoder().decode(plaintext));
 }
 export async function requestPairing(service: string, code: string, name: string, onNumber: (number: string) => void, signal?: AbortSignal): Promise<RemoteDevice> {
+  if (!service || service === PEER_SERVICE) return requestPeerPairing(code, name, onNumber, signal);
   service = serviceUrl(service);
   const identity = await createIdentity();
   const request = await api<{ requestId: string; deviceToken: string; desktopPublicKey: string; expiresAt: number }>(service, '/v2/requests', '', { code, deviceName: name, publicKey: identity.publicKey });
@@ -194,7 +196,9 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
         setTimeout(() => { pc.removeEventListener('icegatheringstatechange', check); resolve(); }, 10000);
       });
 
-      const reply = await remoteCommand(device, { type: 'webrtc-offer', sdp: pc.localDescription }, true);
+      const reply = device.service === PEER_SERVICE
+        ? await exchangePeerOffer(device, pc.localDescription!)
+        : await remoteCommand(device, { type: 'webrtc-offer', sdp: pc.localDescription }, true);
       if (!reply || !reply.sdp) throw new Error('Desktop did not provide WebRTC answer.');
 
       await pc.setRemoteDescription(new RTCSessionDescription(reply.sdp));
@@ -207,6 +211,7 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
       });
 
       session.route = await inspectRoute(pc);
+      nextConnectionAttempt.delete(device.deviceId);
       return dc;
     } catch (err) {
       closePeerSession(device.deviceId);
@@ -256,6 +261,8 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
     }
   }
 
+  if (device.service === PEER_SERVICE) throw new Error('Direct connection unavailable. Keep Genie3D open and retry. This network may require an encrypted TURN route.');
+
   // Reliable fallback: Encrypted HTTP Mailbox Signaling
   const path = `/v2/devices/${device.deviceId}/messages`;
   const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
@@ -295,4 +302,66 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
   if (!receipt?.stored || receipt.transfer !== transfer) throw new Error('Desktop did not confirm this photo.');
   progress?.(100);
   return { transfer };
+}
+
+
+export async function requestPeerPairing(code: string, name: string, onNumber: (value: string) => void, signal?: AbortSignal): Promise<RemoteDevice> {
+  const identity = await createIdentity(), id = crypto.randomUUID();
+  let room: DiscoveryRoom | undefined;
+  let expectedKey = '';
+  let finished = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let resend: ReturnType<typeof setInterval> | undefined;
+  let rejectPair: (error: Error) => void = () => {};
+  const cancelled = () => rejectPair(new DOMException('Pairing canceled.', 'AbortError'));
+  try {
+    const secret = await codeSecret(code);
+    const result = new Promise<RemoteDevice>((resolve, reject) => {
+      rejectPair = reject;
+      timer = setTimeout(() => reject(new Error('Pairing timed out. Check the desktop code and try again.')), 120000);
+      signal?.addEventListener('abort', cancelled, { once: true });
+      if (signal?.aborted) cancelled();
+      void DiscoveryRoom.open(secret, 'pairing', message => {
+        if (finished || message.id !== id) return;
+        if (message.type === 'challenge' && typeof message.publicKey === 'string') {
+          if (expectedKey && expectedKey !== message.publicKey) return;
+          expectedKey = message.publicKey;
+          void safetyNumber(identity, expectedKey, id).then(onNumber).catch(reject);
+        }
+        if (message.type === 'decision') {
+          if (message.approved !== true) { reject(new Error('Desktop declined pairing or the code expired.')); return; }
+          if (!expectedKey || message.publicKey !== expectedKey) return;
+          resolve({ service: PEER_SERVICE, deviceId: id, deviceToken: '', identity, desktopPublicKey: expectedKey, name: 'Genie3D Desktop' });
+        }
+      }).then(async opened => {
+        if (finished || signal?.aborted) { opened.close(); return; }
+        room = opened;
+        const hello = () => room?.send({ type: 'hello', id, publicKey: identity.publicKey, name: name.slice(0, 64) }).catch(() => {});
+        await hello(); resend = setInterval(() => { void hello(); }, 2500);
+      }).catch(reject);
+    });
+    return await result;
+  } finally { finished = true; clearTimeout(timer); clearInterval(resend); room?.close(); signal?.removeEventListener('abort', cancelled); }
+}
+
+async function exchangePeerOffer(device: RemoteDevice, sdp: RTCSessionDescription): Promise<{ sdp: RTCSessionDescriptionInit }> {
+  const secret = new Uint8Array(await sharedSecret(device.identity, device.desktopPublicKey));
+  let room: DiscoveryRoom | undefined;
+  let finished = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let resend: ReturnType<typeof setInterval> | undefined;
+  const id = crypto.randomUUID();
+  try {
+    return await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('Desktop is offline or connection setup is blocked.')), 25000);
+      void DiscoveryRoom.open(secret, `device:${device.deviceId}`, message => {
+        if (message.type === 'answer' && message.id === id && message.sdp && typeof message.sdp === 'object') resolve({ sdp: message.sdp as RTCSessionDescriptionInit });
+      }).then(async opened => {
+        if (finished) { opened.close(); return; }
+        room = opened;
+        const offer = () => room?.send({ type: 'offer', id, sdp: sdp.toJSON() }).catch(() => {});
+        await offer(); resend = setInterval(() => { void offer(); }, 2500);
+      }).catch(reject);
+    });
+  } finally { finished = true; clearTimeout(timer); clearInterval(resend); room?.close(); }
 }

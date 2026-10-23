@@ -31,6 +31,13 @@ jobs:
           cache: 'npm'
           cache-dependency-path: apps/pwa/package.json
 
+      - name: Set up peer engine Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install shared peer discovery dependencies
+        run: npm ci --prefix packages/pairing-client
+
       - name: Install Dependencies
         working-directory: apps/pwa
         run: npm install

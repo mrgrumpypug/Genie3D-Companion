@@ -1,0 +1,8 @@
+{
+  "name": "@genie3d/pairing-client",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "nostr-tools": "2.25.2"
+  }
+}

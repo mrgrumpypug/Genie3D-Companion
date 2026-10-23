@@ -317,7 +317,6 @@ class CompanionApp {
       event.preventDefault();
       submit.disabled = true; input.disabled = true;
       try {
-        if (!pairingService) throw new Error('The pairing service has not been configured for this build. Existing local pairing remains available below.');
         const remote = await requestPairing(pairingService, input.value, 'Companion Web', number => {
           feedback.textContent = `Check ${number} matches the desktop, then approve there.`;
         }, cancellation.signal);

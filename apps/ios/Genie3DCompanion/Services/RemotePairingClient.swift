@@ -17,7 +17,16 @@ public enum RemotePairingClient {
         guard let text = KeychainManager.shared.loadToken(forDeviceId: storageID), let data = text.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(RemotePairingRecord.self, from: data)
     }
-    static func forget() { KeychainManager.shared.deleteToken(forDeviceId: storageID) }
+    private static let peerStorageID = "genie-peer-v1"
+    private static func peerRecord() -> [String: Any]? {
+        guard let text = KeychainManager.shared.loadToken(forDeviceId: peerStorageID), let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+    static func forget() {
+        KeychainManager.shared.deleteToken(forDeviceId: storageID)
+        KeychainManager.shared.deleteToken(forDeviceId: peerStorageID)
+        Task { @MainActor in _ = try? await PeerTransport.shared.execute(["action": "forget"]) }
+    }
     private static func error(_ message: String) -> NSError { NSError(domain: "GeniePairing", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
     private static func request(_ service: String, _ path: String, _ token: String = "", _ body: [String: Any]? = nil, _ method: String? = nil) async throws -> [String: Any] {
         guard let base = URL(string: service), base.scheme == "https", base.host != nil, base.user == nil, base.password == nil,
@@ -32,6 +41,10 @@ public enum RemotePairingClient {
         return result
     }
     static func pair(code: String, onNumber: @escaping (String) -> Void) async throws -> PairedDesktop {
+        if configuredService.isEmpty {
+            let record = try await pairPeer(code: code, onNumber: onNumber)
+            return PairedDesktop(deviceId: record["deviceId"] as? String ?? "", name: "Genie3D Desktop", endpoint: "peer://genie3d-v1", fingerprint: record["desktopPublicKey"] as? String ?? "", token: "", remote: true)
+        }
         let own = P256.KeyAgreement.PrivateKey()
         let reply = try await request(configuredService, "/v2/requests", "", ["code": code, "deviceName": "Companion iOS", "publicKey": own.publicKey.x963Representation.base64EncodedString()])
         guard let id = reply["requestId"] as? String, let token = reply["deviceToken"] as? String,
@@ -57,7 +70,21 @@ public enum RemotePairingClient {
         }
         throw error("Pairing code expired.")
     }
+    @MainActor private static func pairPeer(code: String, onNumber: @escaping (String) -> Void) async throws -> [String: Any] {
+        PeerTransport.shared.onNumber = onNumber
+        defer { PeerTransport.shared.onNumber = nil }
+        let record = try await PeerTransport.shared.execute(["action": "pair", "code": code])
+        guard record["service"] as? String == "peer://genie3d-v1", record["identity"] != nil, record["deviceId"] is String, record["desktopPublicKey"] is String else { throw error("Invalid peer identity.") }
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
+        guard KeychainManager.shared.saveToken(text, forDeviceId: peerStorageID) else { throw error("Could not securely remember this phone.") }
+        return record
+    }
+    private static func peerCommand(_ value: [String: Any]) async throws -> [String: Any] {
+        guard let record = peerRecord() else { throw error("Pair this phone again.") }
+        return try await PeerTransport.shared.execute(["action": "command", "record": record, "command": value])
+    }
     static func heartbeat() async -> Bool {
+        if peerRecord() != nil { let reply = try? await peerCommand(["type": "ping"]); return reply?["connected"] as? Bool == true }
         guard let record = load(), let reply = try? await command(record, ["type": "ping"]) else { return false }
         return reply["connected"] as? Bool == true
     }
@@ -91,16 +118,23 @@ public enum RemotePairingClient {
         throw error("Desktop did not respond. Keep Genie 3D open and try again.")
     }
     static func startGeneration(transfers: [String]) async throws -> String {
-        guard let record = load() else { throw error("Pair this phone again.") }
-        let result = try await command(record, ["type": "start_generation", "transfers": transfers])
+        let result: [String: Any]
+        if peerRecord() != nil { result = try await peerCommand(["type": "start_generation", "transfers": transfers]) }
+        else { guard let record = load() else { throw error("Pair this phone again.") }; result = try await command(record, ["type": "start_generation", "transfers": transfers]) }
         guard let id = result["jobId"] as? String, !id.isEmpty else { throw error("Desktop did not confirm a generation job.") }
         return id
     }
     static func jobStatus(id: String) async throws -> [String: Any] {
+        if peerRecord() != nil { return try await peerCommand(["type": "job_status", "jobId": id]) }
         guard let record = load() else { throw error("Pair this phone again.") }
         return try await command(record, ["type": "job_status", "jobId": id])
     }
     static func upload(data: Data, name: String) async throws -> String {
+        if let record = peerRecord() {
+            guard !data.isEmpty, data.count <= 32 * 1024 * 1024 else { throw error("Image must be at most 32 MiB.") }
+            let receipt = try await PeerTransport.shared.execute(["action": "upload", "record": record, "bytes": data.base64EncodedString(), "name": name])
+            guard let transfer = receipt["transfer"] as? String else { throw error("Desktop did not verify this photo.") }; return transfer
+        }
         guard let record = load() else { throw error("Pair this phone again.") }
         guard !data.isEmpty, data.count <= 32 * 1024 * 1024 else { throw error("Image must be at most 32 MiB.") }
         let transfer = UUID().uuidString
