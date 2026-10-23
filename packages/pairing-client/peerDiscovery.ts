@@ -6,6 +6,8 @@ export const DISCOVERY_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss:/
 const encoder = new TextEncoder();
 const KIND = 29042;
 const allowed = new Set(['hello', 'challenge', 'decision', 'offer', 'answer']);
+const fields: Record<string, string[]> = { hello: ['name', 'publicKey'], challenge: ['publicKey'], decision: ['approved', 'publicKey'], offer: ['sdp'], answer: ['sdp'] };
+const valid = (message: Introduction) => allowed.has(message.type) && typeof message.id === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(message.id) && Object.keys(message).every(key => ['type', 'id', 'at', ...fields[message.type]].includes(key));
 export type Introduction = { type: string; id: string; [key: string]: unknown };
 const b64 = (bytes: Uint8Array) => btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''));
 const un64 = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
@@ -29,6 +31,8 @@ export class DiscoveryRoom {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private closed = false;
   private seen = new Map<string, number>();
+  private windowAt = 0;
+  private windowFrames = 0;
   private signing: Uint8Array<ArrayBuffer>;
   private aes: CryptoKey;
   readonly publicKey: string;
@@ -56,20 +60,21 @@ export class DiscoveryRoom {
       const socket = new WebSocket(url); this.sockets.add(socket);
       let ready = false;
       const subscription = crypto.randomUUID();
-      const timeout = setTimeout(() => { reject(new Error('Discovery timed out.')); socket.close(); }, 12000);
+      const timeout = setTimeout(() => { this.timers.delete(timeout); reject(new Error('Discovery timed out.')); socket.close(); }, 12000);
+      this.timers.add(timeout);
       socket.onopen = () => socket.send(JSON.stringify(['REQ', subscription, { kinds: [KIND], authors: [this.publicKey], since: Math.floor(Date.now() / 1000) - 5, limit: 0 }]));
       socket.onmessage = event => {
         if (typeof event.data !== 'string' || event.data.length > 65536) return;
         try {
           const value = JSON.parse(event.data);
-          if (value[0] === 'EOSE' && value[1] === subscription) { ready = true; clearTimeout(timeout); resolve(); }
+          if (value[0] === 'EOSE' && value[1] === subscription) { ready = true; clearTimeout(timeout); this.timers.delete(timeout); resolve(); }
           if (value[0] === 'EVENT' && value[1] === subscription) void this.receive(value[2]);
           if (value[0] === 'CLOSED' && value[1] === subscription) socket.close();
         } catch { /* Untrusted relay frames never enter application state. */ }
       };
-      socket.onerror = () => { clearTimeout(timeout); reject(new Error('Discovery connection failed.')); };
+      socket.onerror = () => { clearTimeout(timeout); this.timers.delete(timeout); reject(new Error('Discovery connection failed.')); };
       socket.onclose = () => {
-        clearTimeout(timeout); this.sockets.delete(socket);
+        clearTimeout(timeout); this.timers.delete(timeout); this.sockets.delete(socket);
         if (!ready) reject(new Error('Discovery disconnected.'));
         if (!this.closed) this.later(() => { void this.connect(url, attempt + 1).catch(() => {}); }, Math.min(15000, 1000 * 2 ** Math.min(attempt, 4)));
       };
@@ -78,6 +83,8 @@ export class DiscoveryRoom {
   private async receive(event: any): Promise<void> {
     try {
       const now = Math.floor(Date.now() / 1000);
+      if (now - this.windowAt >= 30) { this.windowAt = now; this.windowFrames = 0; }
+      if (++this.windowFrames > 120) return;
       if (this.closed || event?.kind !== KIND || event.pubkey !== this.publicKey || !Number.isInteger(event.created_at) || Math.abs(event.created_at - now) > 120
         || typeof event.content !== 'string' || event.content.length > 50000 || this.seen.has(event.id) || !verifyEvent(event)) return;
       for (const [id, expiry] of this.seen) if (expiry < now) this.seen.delete(id);
@@ -86,12 +93,12 @@ export class DiscoveryRoom {
       const data = un64(event.content);
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: encoder.encode(this.publicKey) }, this.aes, data.subarray(12));
       const message = JSON.parse(new TextDecoder().decode(plain));
-      if (this.closed || !allowed.has(message.type) || typeof message.id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(message.id) || !Number.isFinite(message.at) || Math.abs(Date.now() - message.at) > 120000) return;
+      if (this.closed || !valid(message) || !Number.isFinite(message.at) || Math.abs(Date.now() - message.at) > 120000) return;
       this.receiver(message);
     } catch { /* Invalid signature, ciphertext or payload: ignored. */ }
   }
   async send(message: Introduction): Promise<void> {
-    if (this.closed || !allowed.has(message.type)) throw new Error('Discovery accepts pairing and connection setup only.');
+    if (this.closed || !valid(message)) throw new Error('Discovery accepts pairing and connection setup only.');
     const text = JSON.stringify({ ...message, at: Date.now() });
     if (text.length > 24000) throw new Error('Connection introduction is too large.');
     const iv = crypto.getRandomValues(new Uint8Array(12));

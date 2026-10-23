@@ -265,7 +265,7 @@ class CompanionApp {
           dot.classList.add('online');
           const route = dev ? ApiService.getConnectionRoute(dev) : 'direct_p2p';
           text.textContent = route === 'direct_p2p' ? 'Connected · Direct P2P' : route === 'direct_lan' ? 'Connected · Local' : 'Connected Remote';
-          details.textContent = route === 'signaling_only' ? 'Encrypted session verified · HTTPS relay' : route === 'relayed' ? 'Encrypted session verified · WebRTC relay' : 'Encrypted session verified · Direct WebRTC';
+          details.textContent = route === 'signaling_only' ? (dev?.remote?.service.startsWith('peer:') ? 'Encrypted peer session verified' : 'Encrypted session verified · HTTPS relay') : route === 'relayed' ? 'Encrypted session verified · WebRTC relay' : 'Encrypted session verified · Direct WebRTC';
           this.processQueue();
           break;
         case 'connecting':
@@ -315,7 +315,7 @@ class CompanionApp {
     });
     dialog.querySelector('form')!.addEventListener('submit', async event => {
       event.preventDefault();
-      submit.disabled = true; input.disabled = true;
+      submit.disabled = true; input.disabled = true; feedback.textContent = 'Finding your desktop…';
       try {
         const remote = await requestPairing(pairingService, input.value, 'Companion Web', number => {
           feedback.textContent = `Check ${number} matches the desktop, then approve there.`;

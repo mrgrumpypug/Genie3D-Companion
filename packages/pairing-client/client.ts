@@ -116,10 +116,10 @@ export function getDeviceRoute(deviceId: string): ConnectionRoute {
 export function closePeerSession(deviceId: string): void {
   const session = activeSessions.get(deviceId);
   if (session) {
-    session.dc?.close();
-    session.pc.close();
-    for (const [, p] of session.pending) { clearTimeout(p.timer); p.reject(new Error('Session closed.')); }
     activeSessions.delete(deviceId);
+    if (session.dc) { session.dc.onclose = null; session.dc.onerror = null; session.dc.onmessage = null; }
+    for (const [, p] of session.pending) { clearTimeout(p.timer); p.reject(new Error('Session closed.')); }
+    session.pending.clear(); session.dc?.close(); session.pc.close();
   }
 }
 
@@ -155,11 +155,13 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
   if ((nextConnectionAttempt.get(device.deviceId) || 0) > Date.now()) return null;
   nextConnectionAttempt.set(device.deviceId, Date.now() + 60000);
 
+  let owned: WebRTCSession | undefined;
   const promise = (async () => {
     try {
       const pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS });
       const dc = pc.createDataChannel('genie3d-v2', { ordered: true });
       const session: WebRTCSession = { pc, dc, route: 'signaling_only', pending: new Map() };
+      owned = session;
       activeSessions.set(device.deviceId, session);
 
       dc.onmessage = async (event) => {
@@ -178,8 +180,8 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
         }
       };
 
-      dc.onclose = () => { closePeerSession(device.deviceId); };
-      dc.onerror = () => { closePeerSession(device.deviceId); };
+      dc.onclose = () => { if (activeSessions.get(device.deviceId) === session) closePeerSession(device.deviceId); };
+      dc.onerror = () => { if (activeSessions.get(device.deviceId) === session) closePeerSession(device.deviceId); };
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -214,11 +216,11 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
       nextConnectionAttempt.delete(device.deviceId);
       return dc;
     } catch (err) {
-      closePeerSession(device.deviceId);
+      if (activeSessions.get(device.deviceId) === owned) closePeerSession(device.deviceId);
       return null;
     } finally {
       const current = activeSessions.get(device.deviceId);
-      if (current) delete current.connecting;
+      if (current === owned && current) delete current.connecting;
     }
   })();
 
