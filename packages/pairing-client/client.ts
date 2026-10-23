@@ -378,19 +378,27 @@ async function exchangePeerOffer(device: RemoteDevice, sdp: RTCSessionDescriptio
 
 
 async function directRpc(service: string, body: unknown, signal?: AbortSignal): Promise<any> {
-  let response: Response;
-  try { response = await fetch(`${directAddress(service)}/companion/v1`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000),
-    cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-  }); } catch (error) {
-    if (signal?.aborted) throw error;
-    throw new Error('Cannot reach the computer directly. Check its HTTPS address, certificate and network access. No relay was used.');
-  }
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Computer is unavailable. Check its address and direct connection.');
-  return data;
+  // AbortSignal.any is unavailable on some supported iOS17 versions.
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal?.reason);
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  signal?.addEventListener('abort', cancel, { once: true });
+  if (signal?.aborted) cancel();
+  try {
+    let response: Response;
+    try { response = await fetch(`${directAddress(service)}/companion/v1`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+    }); } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new Error('Cannot reach the computer directly. Check its HTTPS address, certificate and network access. No relay was used.');
+    }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Computer is unavailable. Check its address and direct connection.');
+    return data;
+  } finally { clearTimeout(timeout); signal?.removeEventListener('abort', cancel); }
 }
+
 async function requestDirectPairing(input: string, address: string, name: string, onNumber: (number: string) => void, signal?: AbortSignal): Promise<RemoteDevice> {
   signal?.throwIfAborted();
   const invitation = directInvitation(input, address), identity = await createIdentity();

@@ -1,6 +1,15 @@
 import { PairedDeviceRecord, ProjectInfo } from '../types';
-import { uploadRemote, remoteCommand, getDeviceRoute } from '../../../../packages/pairing-client/client';
+import { uploadRemote as legacyUpload, remoteCommand as legacyCommand, getDeviceRoute } from '../../../../packages/pairing-client/client';
 
+// Old records remain stored for recovery, but cannot silently reconnect to a broker.
+const remoteCommand: typeof legacyCommand = async (device, ...args) => {
+  if (!device.service.startsWith('direct:https://')) throw new Error('Pair directly with the computer again. Relay transports are disabled.');
+  return legacyCommand(device, ...args);
+};
+const uploadRemote: typeof legacyUpload = async (device, ...args) => {
+  if (!device.service.startsWith('direct:https://')) throw new Error('Pair directly with the computer again. Relay transports are disabled.');
+  return legacyUpload(device, ...args);
+};
 export class ApiService {
   static async calculateSha256(file: File): Promise<string> {
     const buffer = await file.arrayBuffer();

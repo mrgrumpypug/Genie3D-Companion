@@ -65,7 +65,9 @@ object RemotePairingClient {
         load()?.optString("alias")?.let { if (it.isNotEmpty()) store.deleteEntry(it) }
         if (::context.isInitialized) context.getSharedPreferences("genie_remote_v2", Context.MODE_PRIVATE).edit().clear().apply()
     }
+    private val legacyTransportEnabled = false
     private suspend fun request(service: String, path: String, token: String = "", body: JSONObject? = null, method: String? = null): JSONObject = withContext(Dispatchers.IO) {
+        check(legacyTransportEnabled) { "Relay transports are disabled. Pair directly with your computer again." }
         val url = URI(service)
         require(url.scheme == "https" && url.host != null && url.userInfo == null && url.query == null && url.fragment == null && (url.path.isNullOrEmpty() || url.path == "/")) { "Hosted pairing URL is not configured." }
         val builder = Request.Builder().url(service.trimEnd('/') + path)
@@ -92,6 +94,12 @@ object RemotePairingClient {
         return SecretKeySpec(hmac(prk, "genie3d-v2:$direction".toByteArray(Charsets.UTF_8) + byteArrayOf(1)), "AES")
     }
     suspend fun pair(code: String, onNumber: (String) -> Unit): PairedDesktop {
+        val record = PeerTransport.execute(context, JSONObject().put("action", "pair").put("code", code), onNumber)
+        check(record.getString("service").startsWith("direct:https://") && record.has("identity"))
+        save(JSONObject().put("peerRecord", record))
+        return PairedDesktop(record.getString("deviceId"), "Genie3D Desktop", record.getString("service"), record.getString("desktopPublicKey"), "", remote = true)
+    }
+    private suspend fun pairLegacy(code: String, onNumber: (String) -> Unit): PairedDesktop {
         if (BuildConfig.PAIRING_SERVICE_URL.isBlank()) {
             val record = PeerTransport.execute(context, JSONObject().put("action", "pair").put("code", code), onNumber)
             check(record.getString("service").startsWith("direct:https://") && record.has("identity"))

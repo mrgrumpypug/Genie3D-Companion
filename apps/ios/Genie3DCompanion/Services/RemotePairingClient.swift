@@ -28,7 +28,9 @@ public enum RemotePairingClient {
         Task { @MainActor in _ = try? await PeerTransport.shared.execute(["action": "forget"]) }
     }
     private static func error(_ message: String) -> NSError { NSError(domain: "GeniePairing", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
+    private static let legacyTransportEnabled = false
     private static func request(_ service: String, _ path: String, _ token: String = "", _ body: [String: Any]? = nil, _ method: String? = nil) async throws -> [String: Any] {
+        guard legacyTransportEnabled else { throw error("Relay transports are disabled. Pair directly with your computer again.") }
         guard let base = URL(string: service), base.scheme == "https", base.host != nil, base.user == nil, base.password == nil,
               base.query == nil, base.fragment == nil, base.path.isEmpty || base.path == "/", let url = URL(string: service.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else { throw error("Hosted pairing URL is not configured.") }
         var req = URLRequest(url: url); req.timeoutInterval = 15
@@ -41,6 +43,10 @@ public enum RemotePairingClient {
         return result
     }
     static func pair(code: String, onNumber: @escaping (String) -> Void) async throws -> PairedDesktop {
+        let record = try await pairPeer(code: code, onNumber: onNumber)
+        return PairedDesktop(deviceId: record["deviceId"] as? String ?? "", name: "Genie3D Desktop", endpoint: record["service"] as? String ?? "", fingerprint: record["desktopPublicKey"] as? String ?? "", token: "", remote: true)
+    }
+    private static func pairLegacy(code: String, onNumber: @escaping (String) -> Void) async throws -> PairedDesktop {
         if configuredService.isEmpty {
             let record = try await pairPeer(code: code, onNumber: onNumber)
             return PairedDesktop(deviceId: record["deviceId"] as? String ?? "", name: "Genie3D Desktop", endpoint: record["service"] as? String ?? "", fingerprint: record["desktopPublicKey"] as? String ?? "", token: "", remote: true)

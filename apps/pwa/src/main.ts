@@ -5,7 +5,6 @@ import { ApiService } from './services/api';
 import { CaptureQueueItem, ProjectInfo } from './types';
 import { requestPairing } from '../../../packages/pairing-client/client';
 
-const pairingService = (import.meta as ImportMeta & { env: Record<string, string> }).env.VITE_GENIE_PAIRING_URL || '';
 const escapeText = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
 class CompanionApp {
@@ -323,7 +322,7 @@ class CompanionApp {
       event.preventDefault();
       submit.disabled = true; input.disabled = true; address.disabled = true; feedback.textContent = 'Connecting directly to your computer…';
       try {
-        const remote = await requestPairing(address.value ? 'direct:' + address.value : pairingService, initialCode.startsWith('https://') ? initialCode : input.value, 'Companion Web', number => {
+        const remote = await requestPairing(address.value ? 'direct:' + address.value : '', initialCode.startsWith('https://') ? initialCode : input.value, 'Companion Web', number => {
           feedback.textContent = `Check ${number} matches the desktop, then approve there.`;
         }, cancellation.signal);
         const record = { deviceId: remote.deviceId, deviceName: remote.name, desktopEndpoint: remote.service,
