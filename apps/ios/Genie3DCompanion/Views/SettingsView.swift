@@ -8,6 +8,7 @@ public struct SettingsView: View {
     @State private var manualToken: String = ""
     @State private var showManualPairing: Bool = false
     @State private var pairingCode = ""
+    @State private var directAddress = ""
     @State private var pairingMessage = ""
     @State private var pairingBusy = false
     
@@ -42,16 +43,21 @@ public struct SettingsView: View {
                                 networkService.forgetDesktop()
                             }
                         } else {
-                            TextField("PAIRING CODE", text: $pairingCode)
-                                .textInputAutocapitalization(.characters)
+                            TextField("Computer HTTPS address", text: $directAddress)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                                .disabled(pairingBusy)
+                            TextField("PAIRING CODE OR LINK", text: $pairingCode)
+                                .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .font(.system(size: 28, weight: .bold, design: .monospaced))
                                 .disabled(pairingBusy)
-                            Button(pairingBusy ? "Waiting for desktop approval…" : "Pair with code") {
+                            Button(pairingBusy ? "Waiting for desktop approval…" : "Pair with desktop") {
                                 pairingBusy = true
                                 Task {
                                     do {
-                                        let desktop = try await RemotePairingClient.pair(code: pairingCode) { number in
+                                        let desktop = try await RemotePairingClient.pair(code: pairingCode.hasPrefix("https://") ? pairingCode : "\(directAddress) \(pairingCode)") { number in
                                             pairingMessage = "Check \(number) matches your desktop, then approve there."
                                         }
                                         await MainActor.run { networkService.saveDesktop(desktop); pairingMessage = "Paired" }
@@ -147,8 +153,8 @@ public struct SettingsView: View {
         if let url = URL(string: code), let fragment = url.fragment,
            let components = URLComponents(string: "https://pair.invalid/?\(fragment)"),
            let value = components.queryItems?.first(where: { $0.name == "code" })?.value {
-            pairingCode = value
-            pairingMessage = "Tap Pair with code, then compare the matching number."
+            pairingCode = components.queryItems?.contains(where: { $0.name == "address" }) == true ? code : value
+            pairingMessage = "Tap Pair with desktop, then compare the matching number."
             return
         }
         // Can be http://ip:port/#token=... or JSON pairing payload

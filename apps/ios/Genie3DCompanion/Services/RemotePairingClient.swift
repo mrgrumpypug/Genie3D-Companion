@@ -43,7 +43,7 @@ public enum RemotePairingClient {
     static func pair(code: String, onNumber: @escaping (String) -> Void) async throws -> PairedDesktop {
         if configuredService.isEmpty {
             let record = try await pairPeer(code: code, onNumber: onNumber)
-            return PairedDesktop(deviceId: record["deviceId"] as? String ?? "", name: "Genie3D Desktop", endpoint: "peer://genie3d-v1", fingerprint: record["desktopPublicKey"] as? String ?? "", token: "", remote: true)
+            return PairedDesktop(deviceId: record["deviceId"] as? String ?? "", name: "Genie3D Desktop", endpoint: record["service"] as? String ?? "", fingerprint: record["desktopPublicKey"] as? String ?? "", token: "", remote: true)
         }
         let own = P256.KeyAgreement.PrivateKey()
         let reply = try await request(configuredService, "/v2/requests", "", ["code": code, "deviceName": "Companion iOS", "publicKey": own.publicKey.x963Representation.base64EncodedString()])
@@ -74,7 +74,7 @@ public enum RemotePairingClient {
         PeerTransport.shared.onNumber = onNumber
         defer { PeerTransport.shared.onNumber = nil }
         let record = try await PeerTransport.shared.execute(["action": "pair", "code": code])
-        guard record["service"] as? String == "peer://genie3d-v1", record["identity"] != nil, record["deviceId"] is String, record["desktopPublicKey"] is String else { throw error("Invalid peer identity.") }
+        guard (record["service"] as? String)?.hasPrefix("direct:https://") == true, record["identity"] != nil, record["deviceId"] is String, record["desktopPublicKey"] is String else { throw error("Invalid peer identity.") }
         let text = String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
         guard KeychainManager.shared.saveToken(text, forDeviceId: peerStorageID) else { throw error("Could not securely remember this phone.") }
         return record

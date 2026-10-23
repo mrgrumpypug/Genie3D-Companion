@@ -381,6 +381,7 @@ fun SettingsScreen(
     var endpoint by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var pairingCode by remember { mutableStateOf("") }
+    var directAddress by remember { mutableStateOf("") }
     var pairingMessage by remember { mutableStateOf("") }
     var pairingBusy by remember { mutableStateOf(false) }
     val pairingScope = rememberCoroutineScope()
@@ -405,11 +406,12 @@ fun SettingsScreen(
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = BgSecondary), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Pair with code", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Pair directly with desktop", fontWeight = FontWeight.Bold, color = Color.White)
+                    OutlinedTextField(value = directAddress, onValueChange = { directAddress = it.take(1024) }, label = { Text("Computer HTTPS address") }, enabled = !pairingBusy, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(
                         value = pairingCode,
-                        onValueChange = { pairingCode = it.uppercase().take(9) },
-                        label = { Text("PAIRING CODE") },
+                        onValueChange = { pairingCode = it.take(2048) },
+                        label = { Text("PAIRING CODE OR LINK") },
                         enabled = !pairingBusy,
                         singleLine = true,
                         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold),
@@ -419,7 +421,7 @@ fun SettingsScreen(
                         pairingBusy = true
                         pairingScope.launch {
                             try {
-                                val paired = RemotePairingClient.pair(pairingCode) { number -> pairingMessage = "Check $number matches the desktop, then approve there." }
+                                val paired = RemotePairingClient.pair(if (pairingCode.startsWith("https://")) pairingCode else "$directAddress $pairingCode") { number -> pairingMessage = "Check $number matches the desktop, then approve there." }
                                 NetworkService.shared.setDesktop(paired)
                                 pairingMessage = "Paired"
                             } catch (failure: Exception) { pairingMessage = failure.message ?: "Pairing failed" }

@@ -7,6 +7,6 @@ const result = await build({ entryPoints: [resolve(root, 'packages/pairing-clien
 for (const output of ['apps/ios/Genie3DCompanion/PeerAssets', 'apps/android/app/src/main/assets/peer']) {
   const directory = resolve(root, output); await mkdir(directory, { recursive: true });
   await writeFile(resolve(directory, 'peer.js'), result.outputFiles[0].contents);
-  await writeFile(resolve(directory, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; connect-src wss://relay.damus.io wss://nos.lol wss://relay.primal.net;"></head><body><script src="peer.js"></script></body></html>');
+  await writeFile(resolve(directory, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; connect-src https:;"></head><body><script src="peer.js"></script></body></html>');
 }
 console.log('Shared private peer engine bundled into existing iOS/Android assets.');

@@ -1,5 +1,5 @@
 // Bundled into the existing native apps. No hosted JavaScript or separate VPN app.
-import { requestPeerPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64 } from './client';
+import { requestPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64 } from './client';
 import type { RemoteDevice } from './client';
 const host = globalThis as typeof globalThis & {
   webkit?: { messageHandlers?: { geniePeer?: { postMessage: (value: unknown) => void } } };
@@ -14,12 +14,12 @@ function emit(value: unknown): void {
 async function execute(input: string | { action: string; record?: RemoteDevice; code?: string; command?: Record<string, unknown>; bytes?: string; name?: string }): Promise<unknown> {
   const request = typeof input === 'string' ? JSON.parse(input) : input;
   if (request.action === 'pair') {
-    const record = await requestPeerPairing(request.code || '', 'Genie3D Companion', number => emit({ type: 'sas', number }));
+    const record = await requestPairing('', request.code || '', 'Genie3D Companion', number => emit({ type: 'sas', number }));
     active = record;
     return record;
   }
   if (request.action === 'forget') { if (active) closePeerSession(active.deviceId); active = null; return {}; }
-  if (!request.record || request.record.service !== 'peer://genie3d-v1') throw new Error('Pair this phone again.');
+  if (!request.record || !request.record.service.startsWith('direct:https://')) throw new Error('Pair this phone again.');
   if (active && active.deviceId !== request.record.deviceId) closePeerSession(active.deviceId);
   active = request.record;
   if (request.action === 'command') return remoteCommand(active!, request.command || {});

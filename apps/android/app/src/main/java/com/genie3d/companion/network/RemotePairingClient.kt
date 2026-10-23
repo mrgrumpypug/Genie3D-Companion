@@ -94,9 +94,9 @@ object RemotePairingClient {
     suspend fun pair(code: String, onNumber: (String) -> Unit): PairedDesktop {
         if (BuildConfig.PAIRING_SERVICE_URL.isBlank()) {
             val record = PeerTransport.execute(context, JSONObject().put("action", "pair").put("code", code), onNumber)
-            check(record.getString("service") == "peer://genie3d-v1" && record.has("identity"))
+            check(record.getString("service").startsWith("direct:https://") && record.has("identity"))
             save(JSONObject().put("peerRecord", record))
-            return PairedDesktop(record.getString("deviceId"), "Genie3D Desktop", "peer://genie3d-v1", record.getString("desktopPublicKey"), "", remote = true)
+            return PairedDesktop(record.getString("deviceId"), "Genie3D Desktop", record.getString("service"), record.getString("desktopPublicKey"), "", remote = true)
         }
         val alias = "genie_remote_" + UUID.randomUUID().toString()
         try {

@@ -1,3 +1,27 @@
+# Genie3D Companion 2.0 — direct-only default
+
+The latest user requirement excludes all intermediaries, including discovery relays.
+The default app now takes a desktop QR/link containing its HTTPS address, expiring
+uppercase code and P256 public key. Manual entry needs the address and code.
+The phone contacts only that desktop /companion/v1 endpoint, compares SAS, waits
+for desktop approval and verifies an encrypted ping before completing pairing.
+Photo bytes and generation/status commands retain ECDH/HKDF/AES-GCM and integrity
+checks. No Nostr, STUN, TURN, hosted mailbox or VPN app is used by this direct path.
+
+The computer must have an actually reachable public IPv6 or mapped public IPv4,
+and browser-trusted TLS for the PWA. No automatic NAT mapping or certificate
+provisioning is implemented. This is not yet universal plug-and-play connectivity;
+CGNAT/firewall restrictions can make a direct connection unavailable. No public
+address/certificate or physical cellular connection has been qualified on the
+current development PC. Native IPA signing and physical tests remain required.
+The desktop listener stays closed without its explicit local direct configuration.
+
+The previous Nostr/RTC and hosted implementations remain preserved below/in source
+for history; they do not satisfy the strict no-intermediary requirement. Previous
+published builds used discovery relays and must not be labeled direct-only.
+
+## Previous implementation (superseded)
+
 # Genie3D Companion 2.0
 
 **Genie3D Companion 2.0** is the local-first, cross-platform companion system for the [Genie3D](https://github.com/mrgrumpypug/Genie3D) desktop 3D reconstruction engine.

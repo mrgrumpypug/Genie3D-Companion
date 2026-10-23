@@ -28,7 +28,8 @@ class CompanionApp {
     css.setProperty('--font-main', tokens.typography.fontFamily);
     this.initUI();
     this.setupListeners();
-    const code = new URLSearchParams(location.hash.slice(1)).get('code');
+    const fields = new URLSearchParams(location.hash.slice(1));
+    const code = fields.has('address') ? location.href : fields.get('code');
     if (code) { history.replaceState(null, '', location.pathname + location.search); this.showCodePairing(code); }
   }
 
@@ -264,8 +265,8 @@ class CompanionApp {
         case 'connected_remote':
           dot.classList.add('online');
           const route = dev ? ApiService.getConnectionRoute(dev) : 'direct_p2p';
-          text.textContent = route === 'direct_p2p' ? 'Connected · Direct P2P' : route === 'direct_lan' ? 'Connected · Local' : 'Connected Remote';
-          details.textContent = route === 'signaling_only' ? (dev?.remote?.service.startsWith('peer:') ? 'Encrypted peer session verified' : 'Encrypted session verified · HTTPS relay') : route === 'relayed' ? 'Encrypted session verified · WebRTC relay' : 'Encrypted session verified · Direct WebRTC';
+          text.textContent = (route === 'direct_p2p' || route === 'direct_https') ? 'Connected · Direct P2P' : route === 'direct_lan' ? 'Connected · Local' : 'Connected Remote';
+          details.textContent = route === 'direct_https' ? 'Encrypted session verified · Direct to computer' : route === 'signaling_only' ? (dev?.remote?.service.startsWith('peer:') ? 'Encrypted peer session verified' : 'Encrypted session verified · HTTPS relay') : route === 'relayed' ? 'Encrypted session verified · WebRTC relay' : 'Encrypted session verified · Direct WebRTC';
           this.processQueue();
           break;
         case 'connecting':
@@ -303,8 +304,13 @@ class CompanionApp {
     const dialog = document.createElement('dialog'); dialog.id = 'code-pairing';
     const cancellation = new AbortController();
     dialog.style.cssText = 'max-width:360px;width:calc(100% - 48px);background:#111827;color:white;border:1px solid #374151;border-radius:22px;padding:24px;text-align:center';
-    dialog.innerHTML = `<form><h2>Pair with Genie 3D</h2><p>Enter the code shown below the desktop QR.</p><label for="pair-code">Pairing code</label><input id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" required pattern="[A-Za-z2-9 -]{8,9}" style="width:100%;box-sizing:border-box;text-align:center;text-transform:uppercase;font-size:28px;font-weight:800;letter-spacing:.1em;margin:16px 0" /><p id="pair-feedback" role="status" aria-live="polite"></p><button type="submit">Pair</button> <button type="button" id="pair-cancel">Close</button><details style="margin-top:18px"><summary>Existing local pairing link</summary><label for="pair-local">Connection link or JSON</label><input id="pair-local" /><button type="button" id="pair-local-connect">Connect locally</button></details></form>`;
-    const input = dialog.querySelector<HTMLInputElement>('#pair-code')!; input.value = initialCode;
+    dialog.innerHTML = `<form><h2>Pair with Genie 3D</h2><p>Scan the desktop QR, or enter its HTTPS address and code. No relay is used.</p><label for="pair-address">Computer HTTPS address</label><input id="pair-address" type="url" placeholder="https://your-computer:5393" style="width:100%;box-sizing:border-box" /><label for="pair-code">Pairing code</label><input id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" required pattern="[A-Za-z2-9 -]{8,9}" style="width:100%;box-sizing:border-box;text-align:center;text-transform:uppercase;font-size:28px;font-weight:800;letter-spacing:.1em;margin:16px 0" /><p id="pair-feedback" role="status" aria-live="polite"></p><button type="submit">Pair</button> <button type="button" id="pair-cancel">Close</button><details style="margin-top:18px"><summary>Existing local pairing link</summary><label for="pair-local">Connection link or JSON</label><input id="pair-local" /><button type="button" id="pair-local-connect">Connect locally</button></details></form>`;
+    const input = dialog.querySelector<HTMLInputElement>('#pair-code')!;
+    const address = dialog.querySelector<HTMLInputElement>('#pair-address')!;
+    if (initialCode.startsWith('https://')) {
+      const fields = new URLSearchParams(new URL(initialCode).hash.slice(1));
+      input.value = fields.get('code') || ''; address.value = fields.get('address') || '';
+    } else input.value = initialCode;
     const feedback = dialog.querySelector<HTMLParagraphElement>('#pair-feedback')!;
     const submit = dialog.querySelector<HTMLButtonElement>('button[type=submit]')!;
     dialog.querySelector('#pair-cancel')!.addEventListener('click', () => dialog.close());
@@ -315,16 +321,16 @@ class CompanionApp {
     });
     dialog.querySelector('form')!.addEventListener('submit', async event => {
       event.preventDefault();
-      submit.disabled = true; input.disabled = true; feedback.textContent = 'Finding your desktop…';
+      submit.disabled = true; input.disabled = true; address.disabled = true; feedback.textContent = 'Connecting directly to your computer…';
       try {
-        const remote = await requestPairing(pairingService, input.value, 'Companion Web', number => {
+        const remote = await requestPairing(address.value ? 'direct:' + address.value : pairingService, initialCode.startsWith('https://') ? initialCode : input.value, 'Companion Web', number => {
           feedback.textContent = `Check ${number} matches the desktop, then approve there.`;
         }, cancellation.signal);
         const record = { deviceId: remote.deviceId, deviceName: remote.name, desktopEndpoint: remote.service,
           desktopFingerprint: remote.desktopPublicKey, accessToken: remote.deviceToken, pairedAt: Date.now(), remote };
         StorageService.savePairedDevice(record); this.stateMachine.setPairedDevice(record); dialog.close();
       } catch (error) { feedback.textContent = error instanceof Error ? error.message : 'Pairing failed.'; }
-      finally { submit.disabled = false; input.disabled = false; }
+      finally { submit.disabled = false; input.disabled = false; address.disabled = false; }
     });
     document.body.append(dialog); dialog.showModal(); input.focus();
   }

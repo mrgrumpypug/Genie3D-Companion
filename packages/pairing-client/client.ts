@@ -1,3 +1,4 @@
+import { DIRECT_PREFIX, directAddress, directInvitation } from './directProtocol.ts';
 import { DiscoveryRoom, PEER_SERVICE, codeSecret } from './peerDiscovery.ts';
 // Protocol v2. Mirrored into desktop src/features/phone/remoteClient.ts and packages/pairing-client/client.ts.
 // P-256 ECDH -> HKDF-SHA256 -> direction-specific AES-256-GCM.
@@ -7,7 +8,7 @@ export interface RemoteDevice {
   service: string; deviceId: string; deviceToken: string; identity: Identity;
   desktopPublicKey: string; name: string;
 }
-export type ConnectionRoute = 'direct_lan' | 'direct_p2p' | 'relayed' | 'signaling_only';
+export type ConnectionRoute = 'direct_https' | 'direct_lan' | 'direct_p2p' | 'relayed' | 'signaling_only';
 export const MAX_IMAGE = 32 * 1024 * 1024;
 export const CHUNK_SIZE = 16 * 1024;
 export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
@@ -77,7 +78,8 @@ export async function decrypt(identity: Identity, peer: string, device: string, 
   return JSON.parse(new TextDecoder().decode(plaintext));
 }
 export async function requestPairing(service: string, code: string, name: string, onNumber: (number: string) => void, signal?: AbortSignal): Promise<RemoteDevice> {
-  if (!service || service === PEER_SERVICE) return requestPeerPairing(code, name, onNumber, signal);
+  if (!service || service.startsWith(DIRECT_PREFIX)) return requestDirectPairing(code, service ? directAddress(service) : '', name, onNumber, signal);
+  if (service === PEER_SERVICE) throw new Error('Relay discovery is disabled. Scan a new direct pairing QR from the desktop.');
   service = serviceUrl(service);
   const identity = await createIdentity();
   const request = await api<{ requestId: string; deviceToken: string; desktopPublicKey: string; expiresAt: number }>(service, '/v2/requests', '', { code, deviceName: name, publicKey: identity.publicKey });
@@ -108,13 +110,15 @@ interface WebRTCSession {
 }
 const nextConnectionAttempt = new Map<string, number>();
 const activeSessions = new Map<string, WebRTCSession>();
+const directVerified = new Set<string>();
 class RemoteCommandError extends Error {}
 
 export function getDeviceRoute(deviceId: string): ConnectionRoute {
-  return activeSessions.get(deviceId)?.route || 'signaling_only';
+  return directVerified.has(deviceId) ? 'direct_https' : activeSessions.get(deviceId)?.route || 'signaling_only';
 }
 
 export function closePeerSession(deviceId: string): void {
+  directVerified.delete(deviceId);
   const session = activeSessions.get(deviceId);
   if (session) {
     activeSessions.delete(deviceId);
@@ -149,6 +153,7 @@ async function inspectRoute(pc: RTCPeerConnection): Promise<ConnectionRoute> {
 }
 
 export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000): Promise<RTCDataChannel | null> {
+  if (device.service.startsWith(DIRECT_PREFIX) || device.service === PEER_SERVICE) return null;
   if (typeof RTCPeerConnection === 'undefined') return null;
   const existing = activeSessions.get(device.deviceId);
   if (existing?.dc && existing.dc.readyState === 'open') return existing.dc;
@@ -231,6 +236,8 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
 }
 
 export async function remoteCommand(device: RemoteDevice, command: Record<string, unknown>, forceSignaling = false): Promise<any> {
+  if (device.service === PEER_SERVICE) throw new Error('Relay discovery is disabled. Pair directly with the computer again.');
+  if (device.service.startsWith(DIRECT_PREFIX)) return directCommand(device, command);
   const id = crypto.randomUUID().replaceAll('-', '');
 
   // Fast path: WebRTC DataChannel
@@ -367,4 +374,59 @@ async function exchangePeerOffer(device: RemoteDevice, sdp: RTCSessionDescriptio
       }).catch(reject);
     });
   } finally { finished = true; clearTimeout(timer); clearInterval(resend); room?.close(); }
+}
+
+
+async function directRpc(service: string, body: unknown, signal?: AbortSignal): Promise<any> {
+  let response: Response;
+  try { response = await fetch(`${directAddress(service)}/companion/v1`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000),
+    cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+  }); } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error('Cannot reach the computer directly. Check its HTTPS address, certificate and network access. No relay was used.');
+  }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Computer is unavailable. Check its address and direct connection.');
+  return data;
+}
+async function requestDirectPairing(input: string, address: string, name: string, onNumber: (number: string) => void, signal?: AbortSignal): Promise<RemoteDevice> {
+  signal?.throwIfAborted();
+  const invitation = directInvitation(input, address), identity = await createIdentity();
+  const request = await directRpc(invitation.service, { op: 'pair', code: invitation.code, name: name.slice(0, 64), publicKey: identity.publicKey }, signal);
+  if (typeof request.requestId !== 'string' || typeof request.token !== 'string' || typeof request.publicKey !== 'string'
+    || !Number.isFinite(request.expiresAt) || request.expiresAt > Date.now() + 300000) throw new Error('Invalid desktop invitation.');
+  try {
+    if (invitation.publicKey && invitation.publicKey !== request.publicKey) throw new Error('Desktop identity does not match the scanned QR.');
+    onNumber(await safetyNumber(identity, request.publicKey, request.requestId));
+    while (Date.now() < request.expiresAt) {
+      signal?.throwIfAborted();
+      const state = await directRpc(invitation.service, { op: 'status', id: request.requestId, token: request.token }, signal);
+      if (state.status === 'approved') {
+        const device = { service: invitation.service, deviceId: request.requestId, deviceToken: '', identity, desktopPublicKey: request.publicKey, name: 'Genie3D Desktop' };
+        // Approval/presence alone cannot prove the encrypted session works.
+        const verified = await directCommand(device, { type: 'ping' });
+        if (!verified?.connected) throw new Error('Desktop could not verify the encrypted session.');
+        return device;
+      }
+      if (state.status !== 'pending') throw new Error('Desktop declined pairing.');
+      await sleep(1000);
+    }
+    throw new Error('Pairing expired. Scan a new QR.');
+  } catch (error) {
+    await directRpc(invitation.service, { op: 'cancel', id: request.requestId, token: request.token }, AbortSignal.timeout(2000)).catch(() => {});
+    throw error;
+  }
+}
+async function directCommand(device: RemoteDevice, command: Record<string, unknown>): Promise<any> {
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
+  let result;
+  try { result = await directRpc(device.service, { op: 'command', device: device.deviceId, id, payload }); }
+  catch (error) { directVerified.delete(device.deviceId); throw error; }
+  const reply = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', result.payload);
+  if (reply.error) throw new Error(reply.error);
+  if (reply.connected === true) directVerified.add(device.deviceId);
+  return reply;
 }

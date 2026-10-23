@@ -36,7 +36,7 @@ object PeerTransport {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                    loader.shouldInterceptRequest(request.url) ?: WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                    (loader.shouldInterceptRequest(request.url) ?: if (request.url.scheme == "https" && request.url.path == "/companion/v1" && !request.isForMainFrame) null else WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))))
             }
             addJavascriptInterface(object {
                 @JavascriptInterface fun result(text: String) {
