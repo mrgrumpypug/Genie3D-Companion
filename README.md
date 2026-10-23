@@ -74,3 +74,26 @@ iOS CI produces an **unsigned IPA**, requiring Apple signing/provisioning before
 installation (for example user signing through the existing sideload workflow).
 Android CI produces a signed debug APK, not a Play Store release. Build results and
 artifact availability must be checked on the specific GitHub Actions run.
+
+
+### Published test builds
+
+Open the PWA at https://mrgrumpypug.github.io/Genie3D-Companion-Pages/ .
+Only compiled static assets are public in `mrgrumpypug/Genie3D-Companion-Pages`;
+this application source repository remains private. The private-repository Pages
+plan restriction is avoided by this separate artifact deployment. GitHub Pages
+builds/deploys that repository's main branch. Future updates can publish the existing
+Build PWA Companion workflow artifact there using the authenticated maintainer CLI;
+no broad cross-repository credential is stored in this repository.
+
+Verified builds:
+- PWA: Actions run39875729472 atd318bc5; public artifact commit55620e4.
+- iOS unsigned IPA: Actions run39875729385 atd318bc5.
+- Android debug APK: Actions run39875646595 at69aad0d (latest Android source; later
+  source commits modify only iOS/PWA).
+- Contract/service checks: Actions run39875729444 atd318bc5.
+
+**Public pairing is not activated:** these builds intentionally contain no invented
+service URL. The PWA reports that configuration is missing; native code pairing
+also needs GENIE_PAIRING_SERVICE_URL. Existing local connection paths are retained.
+No physical phone/cellular or GPU generation acceptance is claimed by these builds.
