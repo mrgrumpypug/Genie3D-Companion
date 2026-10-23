@@ -108,6 +108,7 @@ interface WebRTCSession {
 }
 const nextConnectionAttempt = new Map<string, number>();
 const activeSessions = new Map<string, WebRTCSession>();
+class RemoteCommandError extends Error {}
 
 export function getDeviceRoute(deviceId: string): ConnectionRoute {
   return activeSessions.get(deviceId)?.route || 'signaling_only';
@@ -172,11 +173,11 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
             const decrypted = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', payload);
             clearTimeout(waiter.timer);
             session.pending.delete(id);
-            if (decrypted.error) waiter.reject(new Error(decrypted.error));
+            if (decrypted.error) waiter.reject(new RemoteCommandError(decrypted.error));
             else waiter.resolve(decrypted);
           }
         } catch (err) {
-          closePeerSession(device.deviceId);
+          if (activeSessions.get(device.deviceId) === session) closePeerSession(device.deviceId);
         }
       };
 
@@ -257,7 +258,7 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
       } catch (error) {
         // An application rejection is final. Never retry generation on another transport:
         // a missing response can mean the desktop already started the job.
-        if (command.type === 'start_generation') throw error;
+        if (error instanceof RemoteCommandError || command.type === 'start_generation') throw error;
         closePeerSession(device.deviceId);
       }
     }
