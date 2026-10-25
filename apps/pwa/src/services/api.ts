@@ -1,13 +1,16 @@
 import { PairedDeviceRecord, ProjectInfo } from '../types';
 import { uploadRemote as legacyUpload, remoteCommand as legacyCommand, getDeviceRoute } from '../../../../packages/pairing-client/client';
+import { PEER_SERVICE } from '../../../../packages/pairing-client/peerDiscovery';
 
-// Old records remain stored for recovery, but cannot silently reconnect to a broker.
+// Admit the peer protocol used by pairing as well as explicit direct HTTPS records.
+// Arbitrary old broker records remain stored without silently reconnecting to them.
+const supportedRemote = (service: string) => service === PEER_SERVICE || service.startsWith('direct:https://');
 const remoteCommand: typeof legacyCommand = async (device, ...args) => {
-  if (!device.service.startsWith('direct:https://')) throw new Error('Pair directly with the computer again. Relay transports are disabled.');
+  if (!supportedRemote(device.service)) throw new Error('This saved connection is unsupported. Pair with the computer again.');
   return legacyCommand(device, ...args);
 };
 const uploadRemote: typeof legacyUpload = async (device, ...args) => {
-  if (!device.service.startsWith('direct:https://')) throw new Error('Pair directly with the computer again. Relay transports are disabled.');
+  if (!supportedRemote(device.service)) throw new Error('This saved connection is unsupported. Pair with the computer again.');
   return legacyUpload(device, ...args);
 };
 export class ApiService {

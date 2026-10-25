@@ -1,0 +1,76 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from '../apps/pwa/node_modules/esbuild/lib/main.js';
+import { fileURLToPath } from 'node:url';
+
+// Exercise the real PWA API wrappers and state machine, replacing only the transport boundary.
+// Shared crypto/receiver tests independently cover that boundary's encrypted protocol.
+const root = fileURLToPath(new URL('../', import.meta.url));
+const bundled = await build({
+  stdin: { contents: "export { ApiService } from './apps/pwa/src/services/api'; export { ConnectionStateMachine } from './apps/pwa/src/services/stateMachine';", resolveDir: root },
+  bundle: true, platform: 'node', format: 'esm', write: false,
+  plugins: [{ name: 'controlled-peer-transport', setup(builder) {
+    builder.onResolve({ filter: /pairing-client\/client$/ }, () => ({ path: 'transport', namespace: 'test' }));
+    builder.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents: `
+      export const remoteCommand = (...args) => globalThis.__pwaTransport.command(...args);
+      export const uploadRemote = (...args) => globalThis.__pwaTransport.upload(...args);
+      export const getDeviceRoute = () => 'direct_p2p';
+    ` }));
+  } }],
+});
+const { ApiService, ConnectionStateMachine } = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].contents).toString('base64'));
+const record = service => ({ deviceId: 'phone', deviceName: 'Computer', desktopEndpoint: service,
+  desktopFingerprint: 'pinned-key', accessToken: '', pairedAt: Date.now(),
+  remote: { service, deviceId: 'phone', desktopPublicKey: 'pinned-key', identity: {}, deviceToken: '', name: 'Computer' } });
+
+function setup(t) {
+  const originalWindow = globalThis.window, originalDriver = globalThis.__pwaTransport;
+  const timers = new Map(); let serial = 0;
+  globalThis.window = { setInterval: callback => { const id = ++serial; timers.set(id,callback); return id; } };
+  // Production stopHeartbeat uses the browser-global clearInterval.
+  const originalClear = globalThis.clearInterval;
+  globalThis.clearInterval = id => timers.delete(id);
+  const calls = []; let online = true;
+  globalThis.__pwaTransport = {
+    command: async (device, command) => {
+      calls.push({ device, command });
+      if (!online) throw new Error('Computer unreachable');
+      if (command.type === 'ping') return { connected: true };
+      if (command.type === 'start_generation') return { jobId: 'actual-command-job' };
+      return { jobId: command.jobId, state: 'running', progressPercent: 37.5 };
+    },
+    upload: async (device, file, progress) => { calls.push({ device, file }); progress?.(100); return { transfer: 'verified-receipt' }; },
+  };
+  t.after(() => { globalThis.window = originalWindow; globalThis.__pwaTransport = originalDriver; globalThis.clearInterval = originalClear; });
+  return { calls, setOnline(value) { online = value; }, tick: async () => { for (const callback of [...timers.values()]) await callback(); } };
+}
+
+test('saved peer pairing reaches encrypted heartbeat, upload and generation through actual PWA service wrappers', async t => {
+  const control = setup(t); const device = record('peer://genie3d-v1');
+  const machine = new ConnectionStateMachine(device); t.after(() => machine.disconnect());
+  assert.equal(machine.getStatus(), 'paired_offline');
+  await machine.connect();
+  assert.equal(machine.getStatus(), 'connected_remote');
+  assert.equal(control.calls[0].command.type, 'ping');
+  assert.equal(control.calls[0].device, device.remote);
+  const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
+  assert.deepEqual(await ApiService.uploadImage(device, 'session', file, 'hash'), { photoId: 'verified-receipt', status: 'stored' });
+  assert.equal((await ApiService.startRemoteGeneration(device, ['verified-receipt'])).jobId, 'actual-command-job');
+  assert.equal((await ApiService.fetchJobStatus(device, 'actual-command-job')).progressPercent, 37.5);
+  control.setOnline(false); await control.tick(); assert.equal(machine.getStatus(), 'reconnecting');
+  await control.tick(); assert.equal(machine.getStatus(), 'paired_offline');
+  control.setOnline(true); await control.tick(); assert.equal(machine.getStatus(), 'connected_remote');
+});
+
+test('direct HTTPS still delegates, unsupported old broker records remain offline without any transport call', async t => {
+  const control = setup(t);
+  assert.equal(await ApiService.verifyHeartbeat(record('direct:https://computer.example')), true);
+  const count = control.calls.length;
+  for (const service of ['https://old-broker.example', 'peer://unrecognized', 'http://insecure.example']) {
+    const device = record(service);
+    assert.equal(await ApiService.verifyHeartbeat(device), false);
+    await assert.rejects(ApiService.startRemoteGeneration(device, ['one']), /Pair|unsupported|disabled/i);
+    await assert.rejects(ApiService.uploadImage(device, '', new File(['x'], 'x.jpg'), ''), /Pair|unsupported|disabled/i);
+  }
+  assert.equal(control.calls.length, count);
+});

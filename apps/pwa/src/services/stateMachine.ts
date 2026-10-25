@@ -62,7 +62,7 @@ export class ConnectionStateMachine {
         this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');
         this.startHeartbeat();
       } else {
-        this.transition('paired_offline', 'Desktop unreachable on local network');
+        this.transition('paired_offline', this.pairedDevice.remote ? 'Computer has not answered the secure connection check' : 'Desktop unreachable on local network');
         if (this.pairedDevice.remote) this.startHeartbeat();
       }
     } catch {
