@@ -13,6 +13,20 @@ export interface RemoteDevice {
 export type ConnectionRoute = 'direct_https' | 'direct_lan' | 'direct_p2p' | 'relayed' | 'signaling_only';
 export const MAX_IMAGE = 32 * 1024 * 1024;
 export const CHUNK_SIZE = 16 * 1024;
+export interface UploadOptions {
+  signal?: AbortSignal;
+  waitUntilReady?: () => Promise<void>;
+  onCommit?: () => void;
+}
+export function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(signal.reason || new DOMException('Transfer cancelled.', 'AbortError'));
+    signal.addEventListener('abort', aborted, { once: true });
+    if (signal.aborted) aborted();
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', aborted));
+  });
+}
 export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: ['stun:stun.l.google.com:19302'] },
   { urls: ['stun:stun.cloudflare.com:3478'] },
@@ -251,24 +265,26 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
   return promise;
 }
 
-export async function remoteCommand(device: RemoteDevice, command: Record<string, unknown>, forceSignaling = false): Promise<any> {
+export async function remoteCommand(device: RemoteDevice, command: Record<string, unknown>, forceSignaling = false, signal?: AbortSignal): Promise<any> {
+  signal?.throwIfAborted();
   if (device.service === PEER_SERVICE && (!device.identity || !device.desktopPublicKey || !device.deviceId)) {
     throw new Error('Relay discovery is disabled. Pair directly with the computer again.');
   }
-  if (device.service.startsWith(DIRECT_PREFIX)) return directCommand(device, command);
+  if (device.service.startsWith(DIRECT_PREFIX)) return directCommand(device, command, signal);
   const id = crypto.randomUUID().replaceAll('-', '');
 
   // Fast path: WebRTC DataChannel
   if (!forceSignaling && typeof RTCPeerConnection !== 'undefined') {
     let session = activeSessions.get(device.deviceId);
     if (!session || !session.dc || session.dc.readyState !== 'open') {
-      await connectDataChannel(device).catch(() => null);
+      await abortable(connectDataChannel(device).catch(() => null), signal);
       session = activeSessions.get(device.deviceId);
     }
     if (session?.dc && session.dc.readyState === 'open') {
       try {
         const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
-        return await new Promise((resolve, reject) => {
+        signal?.throwIfAborted();
+        return await abortable(new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
             session?.pending.delete(id);
             reject(new Error('DataChannel command timeout'));
@@ -279,8 +295,9 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
             if (wire.length > Math.min(session!.pc.sctp?.maxMessageSize || 65536, 65536)) throw new Error('Channel message exceeds negotiated size.');
             session!.dc!.send(wire);
           } catch (error) { clearTimeout(timer); session?.pending.delete(id); reject(error); }
-        });
+        }), signal).finally(() => { const pending = session?.pending.get(id); if (pending) { clearTimeout(pending.timer); session?.pending.delete(id); } });
       } catch (error) {
+        if (signal?.aborted) throw error;
         // An application rejection is final. Never retry generation on another transport:
         // a missing response can mean the desktop already started the job.
         if (error instanceof RemoteCommandError || command.type === 'start_generation') throw error;
@@ -290,37 +307,39 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
   }
 
   if (device.service === PEER_SERVICE) {
-    return peerRpcCommand(device, id, command);
+    return peerRpcCommand(device, id, command, signal);
   }
 
   // Reliable fallback: Encrypted HTTP Mailbox Signaling
   const path = `/v2/devices/${device.deviceId}/messages`;
   const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
-  await api(device.service, path, device.deviceToken, { id, payload });
+  await abortable(api(device.service, path, device.deviceToken, { id, payload }), signal);
   const deadline = Date.now() + (command.type === 'ping' ? 15000 : 90000);
   while (Date.now() < deadline) {
-    const result = await api<{ payload: string | null }>(device.service, `${path}/${id}`, device.deviceToken);
+    signal?.throwIfAborted();
+    const result = await abortable(api<{ payload: string | null }>(device.service, `${path}/${id}`, device.deviceToken), signal);
     if (result.payload) {
       const reply = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', result.payload);
       await api(device.service, `${path}/${id}`, device.deviceToken, undefined, 'DELETE');
       if (reply.error) throw new Error(reply.error);
       return reply;
     }
-    await sleep(750);
+    await abortable(sleep(750), signal);
   }
   throw new Error('Desktop did not respond. Keep Genie 3D open and try again.');
 }
 
-async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<string, unknown>): Promise<any> {
+async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
   const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
   const secret = new Uint8Array(await sharedSecret(device.identity, device.desktopPublicKey));
+  signal?.throwIfAborted();
   let room: DiscoveryRoom | undefined;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resend: ReturnType<typeof setInterval> | undefined;
   const timeoutMs = command.type === 'ping' ? 12000 : 45000;
   try {
-    const replyPayload = await new Promise<string>((resolve, reject) => {
+    const replyPayload = await abortable(new Promise<string>((resolve, reject) => {
       timer = setTimeout(() => reject(new Error('Desktop did not respond. Keep Genie 3D open and try again.')), timeoutMs);
       void DiscoveryRoom.open(secret, `device:${device.deviceId}`, message => {
         const sdpObj = message.sdp as Record<string, unknown> | undefined;
@@ -334,7 +353,7 @@ async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<
         await sendReq();
         resend = setInterval(() => { void sendReq(); }, 2500);
       }).catch(reject);
-    });
+    }), signal);
     const reply = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', replyPayload);
     if (reply.error) throw new RemoteCommandError(reply.error);
     return reply;
@@ -346,7 +365,9 @@ async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<
   }
 }
 
-export async function uploadRemote(device: RemoteDevice, file: File, progress?: (percent: number) => void): Promise<{ transfer: string }> {
+export async function uploadRemote(device: RemoteDevice, file: File, progress?: (percent: number) => void, options: UploadOptions = {}): Promise<{ transfer: string }> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   if (!file.size || file.size > MAX_IMAGE || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP image up to 32 MiB.');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const digest = toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
@@ -354,20 +375,40 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
 
   // Pre-connect direct WebRTC DataChannel if in browser environment
   if (typeof RTCPeerConnection !== 'undefined') {
-    await connectDataChannel(device).catch(() => null);
+    await abortable(connectDataChannel(device).catch(() => null), signal);
   }
-
-  await remoteCommand(device, { type: 'begin', transfer, name: file.name, mime: file.type, size: bytes.length, digest });
+  const begin = () => remoteCommand(device, { type: 'begin', transfer, name: file.name, mime: file.type, size: bytes.length, digest }, false, signal);
+  let begun = false, committing = false;
+  try {
+  begun = true; // A lost begin response may still have allocated a receiver buffer.
+  await begin();
+  let lastActivity = Date.now();
   const dcOpen = activeSessions.get(device.deviceId)?.dc?.readyState === 'open';
   const chunkSize = dcOpen ? CHUNK_SIZE : device.service === PEER_SERVICE ? 10 * 1024 : 384 * 1024;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    await remoteCommand(device, { type: 'chunk', transfer, offset, bytes: toBase64(bytes.subarray(offset, offset + chunkSize)) });
+  for (let offset = 0;;) {
+    await abortable(options.waitUntilReady?.() || Promise.resolve(), signal);
+    signal?.throwIfAborted();
+    // Long pauses/suspension outlive the receiver's idle lease. Restart uncommitted data safely.
+    if (Date.now() - lastActivity > 150000) { await begin(); offset = 0; progress?.(0); }
+    if (offset >= bytes.length) break;
+    await remoteCommand(device, { type: 'chunk', transfer, offset, bytes: toBase64(bytes.subarray(offset, offset + chunkSize)) }, false, signal);
     progress?.(Math.round(Math.min(offset + chunkSize, bytes.length) / bytes.length * 95));
+    offset += chunkSize; lastActivity = Date.now();
   }
+  signal?.throwIfAborted();
+  options.onCommit?.(); committing = true;
+  // Receipt commits intake. Cancellation cannot retract a photo once finish was sent.
   const receipt = await remoteCommand(device, { type: 'finish', transfer });
   if (!receipt?.stored || receipt.transfer !== transfer) throw new Error('Desktop did not confirm this photo.');
   progress?.(100);
   return { transfer };
+  } catch (error) {
+    if (begun && !committing) {
+      const open = activeSessions.get(device.deviceId)?.dc?.readyState === 'open';
+      await remoteCommand(device, { type: 'cancel_transfer', transfer }, !open, AbortSignal.timeout(2000)).catch(() => {});
+    }
+    throw error;
+  }
 }
 
 
@@ -492,11 +533,11 @@ async function requestDirectPairing(input: string, address: string, name: string
     throw error;
   }
 }
-async function directCommand(device: RemoteDevice, command: Record<string, unknown>): Promise<any> {
+async function directCommand(device: RemoteDevice, command: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
   const id = crypto.randomUUID().replaceAll('-', '');
   const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
   let result;
-  try { result = await directRpc(device.service, { op: 'command', device: device.deviceId, id, payload }, undefined, device.tlsPin); }
+  try { result = await directRpc(device.service, { op: 'command', device: device.deviceId, id, payload }, signal, device.tlsPin); }
   catch (error) { directVerified.delete(device.deviceId); throw error; }
   const reply = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', result.payload);
   if (reply.error) throw new Error(reply.error);

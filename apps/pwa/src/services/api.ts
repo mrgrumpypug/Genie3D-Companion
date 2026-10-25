@@ -1,6 +1,7 @@
 import { PairedDeviceRecord, ProjectInfo } from '../types';
 import { uploadRemote as legacyUpload, remoteCommand as legacyCommand, getDeviceRoute } from '../../../../packages/pairing-client/client';
 import { PEER_SERVICE } from '../../../../packages/pairing-client/peerDiscovery';
+import type { UploadOptions } from '../../../../packages/pairing-client/client';
 
 // Admit the peer protocol used by pairing as well as explicit direct HTTPS records.
 // Arbitrary old broker records remain stored without silently reconnecting to them.
@@ -84,16 +85,22 @@ export class ApiService {
     sessionId: string,
     file: File,
     sha256: string,
-    onProgress?: (percent: number) => void
+    onProgress?: (percent: number) => void,
+    options: UploadOptions = {},
   ): Promise<{ photoId: string; status: string }> {
     if (device.remote) {
-      const receipt = await uploadRemote(device.remote, file, onProgress);
+      const receipt = await uploadRemote(device.remote, file, onProgress, options);
       return { photoId: receipt.transfer, status: 'stored' };
     }
     const url = `${device.desktopEndpoint}/api/v1/capture-sessions/${sessionId}/images`;
     
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
+      const cancel = () => xhr.abort();
+      if (options.signal?.aborted) { reject(options.signal.reason); return; }
+      options.signal?.addEventListener('abort', cancel, { once: true });
+      xhr.onloadend = () => options.signal?.removeEventListener('abort', cancel);
+      xhr.onabort = () => reject(new DOMException('Transfer cancelled.', 'AbortError'));
       xhr.open('POST', url, true);
       xhr.setRequestHeader('Authorization', `Bearer ${device.accessToken}`);
       xhr.setRequestHeader('Content-Type', file.type || 'image/jpeg');

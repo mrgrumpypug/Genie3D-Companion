@@ -5,6 +5,7 @@ import { ApiService } from './services/api';
 import { CaptureQueueItem, ProjectInfo } from './types';
 import { requestPairing } from '../../../packages/pairing-client/client';
 import { PEER_SERVICE } from '../../../packages/pairing-client/peerDiscovery';
+import { TransferControl } from './services/transferControl';
 
 const escapeText = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const CONNECTION_BUILD = '25 Oct · connection check 2';
@@ -16,6 +17,7 @@ class CompanionApp {
   private projects: ProjectInfo[] = [];
   private selectedProjectId: string | null = null;
   private isProcessingQueue = false;
+  private transferControls = new Map<string, TransferControl>();
   private activeJobId: string | null = null;
   private jobPollingTimer: number | null = null;
 
@@ -109,6 +111,7 @@ class CompanionApp {
             <button class="btn-secondary" id="btn-open-transfers">Details</button>
           </div>
           <p id="home-queue" style="margin: 6px 0 10px; font-weight: 600;">0 pending</p>
+          <button class="btn-secondary" id="home-cancel-all">Cancel all transfers</button>
           <div id="home-queue-list" class="queue-list"></div>
         </section>
         </div><div data-screen="projects" hidden>
@@ -149,7 +152,7 @@ class CompanionApp {
             <span>Upload Queue</span>
             <span id="queue-badge" style="font-size: 0.8rem; color: var(--accent);">0 pending</span>
           </div>
-<button class="btn-secondary" id="btn-retry-failed">Retry Failed</button><button class="btn-secondary" id="btn-new-batch">New Batch</button><div class="queue-list" id="queue-list">
+<div class="queue-toolbar"><button class="btn-secondary" id="btn-retry-failed">Retry Failed</button><button class="btn-secondary" id="btn-new-batch">New Batch</button><button class="btn-secondary" id="btn-cancel-all">Cancel all transfers</button></div><div class="queue-list" id="queue-list">
             <div style="font-size: 0.85rem; color: var(--text-muted); text-align: center; padding: 12px;">
               No photos in transfer queue
             </div>
@@ -250,6 +253,13 @@ class CompanionApp {
   }
 
   private bindEvents(): void {
+    for (const id of ['btn-cancel-all', 'home-cancel-all']) document.getElementById(id)?.addEventListener('click', () => {
+      for (const item of this.queue) if (['pending', 'uploading', 'paused', 'failed', 'waiting_for_connection'].includes(item.status)) this.controlTransfer(item.id, 'cancel');
+    });
+    for (const id of ['queue-list', 'home-queue-list']) document.getElementById(id)?.addEventListener('click', event => {
+      const button = (event.target as Element).closest<HTMLButtonElement>('button[data-transfer]');
+      if (button) this.controlTransfer(button.dataset.transfer!, button.dataset.action!);
+    });
     document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => button.addEventListener('click', () => this.showTab(button.dataset.tab!)));
     document.getElementById('btn-open-capture')?.addEventListener('click', () => this.showTab('capture'));
     for (const id of ['btn-open-transfers', 'btn-capture-queue']) document.getElementById(id)?.addEventListener('click', () => this.showTab('transfers'));
@@ -502,10 +512,14 @@ class CompanionApp {
     const homeGenSection = document.getElementById('home-generation-section');
     if (!list) return;
 
-    const pending = this.queue.filter(q => q.status === 'pending' || q.status === 'uploading').length;
+    const pending = this.queue.filter(q => ['pending', 'uploading', 'paused', 'importing'].includes(q.status)).length;
     const verified = this.queue.filter(q => q.status === 'uploaded_and_verified').length;
     const retry = document.getElementById('btn-retry-failed') as HTMLButtonElement | null;
     if (retry) retry.disabled = !this.queue.some(item => item.status === 'failed');
+    for (const id of ['btn-cancel-all', 'home-cancel-all']) {
+      const button = document.getElementById(id) as HTMLButtonElement | null;
+      if (button) button.disabled = !this.queue.some(item => ['pending', 'uploading', 'paused', 'failed', 'waiting_for_connection'].includes(item.status));
+    }
     if (badge) badge.textContent = `${pending} pending`;
     const homeQueue = document.getElementById("home-queue");
     if (homeQueue) homeQueue.textContent = `${pending} pending · ${verified} sent to computer`;
@@ -520,21 +534,70 @@ class CompanionApp {
     }
 
     const itemsHtml = this.queue.map(item => `
-      <div class="queue-item">
+      <div class="queue-item" data-transfer-row="${item.id}" data-render-state="${item.status}:${escapeText(item.errorMessage || '')}">
         <img class="queue-thumb" src="${item.previewUrl}" alt="thumb" />
         <div class="queue-details">
           <div style="font-weight: 500;">${escapeText(item.file.name)}</div>
-          <div style="color: var(--text-muted); font-size: 0.75rem;">${item.status === 'uploaded_and_verified' ? '✓ Sent to computer' : `Status: ${item.status} (${item.progressPercent}%)`}</div>
+          <div class="queue-status" style="color: var(--text-muted); font-size: 0.75rem;">${item.status === 'uploaded_and_verified' ? '✓ Sent to computer' : item.status === 'cancelled' ? 'Cancelled' : item.status === 'paused' ? 'Paused' : item.status === 'failed' ? 'Failed' : item.status === 'importing' ? 'Verifying delivery…' : `${item.status === 'pending' ? 'Waiting' : 'Uploading'} (${item.progressPercent}%)`}</div>
           ${item.errorMessage ? `<p role="alert">${escapeText(item.errorMessage)}</p>` : ''}
           <div class="queue-progress">
             <div class="queue-progress-bar" style="width: ${item.progressPercent}%;"></div>
           </div>
         </div>
+        ${['pending', 'uploading', 'paused'].includes(item.status) ? `<div class="queue-file-controls">
+          <svg class="transfer-ring" viewBox="0 0 40 40" role="img" aria-label="${item.progressPercent}% uploaded"><circle class="transfer-ring-track" cx="20" cy="20" r="16"/><circle class="transfer-ring-value" cx="20" cy="20" r="16" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 - item.progressPercent}"/><text x="20" y="24">${item.progressPercent}%</text></svg>
+          <button class="transfer-button" data-transfer="${item.id}" data-action="${item.status === 'paused' ? 'resume' : 'pause'}" aria-label="${item.status === 'paused' ? 'Resume' : 'Pause'} ${escapeText(item.file.name)}" title="${item.status === 'paused' ? 'Resume' : 'Pause'}"><svg viewBox="0 0 24 24" aria-hidden="true">${item.status === 'paused' ? '<path d="m8 5 11 7-11 7z"/>' : '<path d="M7 5h3v14H7zM14 5h3v14h-3z"/>'}</svg></button>
+          <button class="transfer-button transfer-stop" data-transfer="${item.id}" data-action="cancel" aria-label="Cancel ${escapeText(item.file.name)}" title="Cancel transfer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+        </div>` : ''}
       </div>
     `).join('');
 
-    list.innerHTML = itemsHtml;
-    if (homeList) homeList.innerHTML = itemsHtml;
+    this.updateQueueRows(list, itemsHtml);
+    if (homeList) this.updateQueueRows(homeList, itemsHtml);
+  }
+
+  private updateQueueRows(container: HTMLElement, html: string): void {
+    const template = document.createElement('template'); template.innerHTML = html;
+    const ids = new Set<string>();
+    [...template.content.children].forEach((element, index) => {
+      const fresh = element as HTMLElement, id = fresh.dataset.transferRow!;
+      ids.add(id);
+      const existing = [...container.children].find(child => (child as HTMLElement).dataset.transferRow === id) as HTMLElement | undefined;
+      let row = fresh;
+      if (existing && existing.dataset.renderState === fresh.dataset.renderState) {
+        // Keep buttons/focus stable while progress arrives. Recreating animated rows on each
+        // chunk makes touch targets move and can swallow clicks before they reach the queue.
+        row = existing;
+        row.querySelector('.queue-status')!.textContent = fresh.querySelector('.queue-status')!.textContent;
+        (row.querySelector('.queue-progress-bar') as HTMLElement).style.width = (fresh.querySelector('.queue-progress-bar') as HTMLElement).style.width;
+        const ring = row.querySelector('.transfer-ring'), nextRing = fresh.querySelector('.transfer-ring');
+        if (ring && nextRing) {
+          ring.setAttribute('aria-label', nextRing.getAttribute('aria-label')!);
+          ring.querySelector('text')!.textContent = nextRing.querySelector('text')!.textContent;
+          ring.querySelector('.transfer-ring-value')!.setAttribute('stroke-dashoffset', nextRing.querySelector('.transfer-ring-value')!.getAttribute('stroke-dashoffset')!);
+        }
+      } else if (existing) existing.replaceWith(fresh);
+      const at = container.children[index];
+      if (at !== row) container.insertBefore(row, at || null);
+    });
+    for (const child of [...container.children]) if (!ids.has((child as HTMLElement).dataset.transferRow || '')) child.remove();
+  }
+
+  private controlTransfer(id: string, action: string): void {
+    const item = this.queue.find(value => value.id === id);
+    if (!item || ['uploaded_and_verified', 'importing', 'cancelled'].includes(item.status)) return;
+    const control = this.transferControls.get(id);
+    if (action === 'cancel') {
+      item.status = 'cancelled'; item.errorMessage = undefined; control?.cancel();
+    } else if (action === 'pause' && ['pending', 'uploading'].includes(item.status)) {
+      item.status = 'paused'; control?.pause();
+      // A single LAN XHR cannot pause its body; stop it and restart this uncommitted file on resume.
+      if (control && !this.stateMachine.getDevice()?.remote) control.cancel();
+    } else if (action === 'resume' && item.status === 'paused') {
+      item.status = control && !control.signal.aborted ? 'uploading' : 'pending';
+      control?.resume();
+    }
+    this.renderQueue(); void this.processQueue();
   }
 
   private async processQueue(): Promise<void> {
@@ -549,6 +612,8 @@ class CompanionApp {
     if (!next) return;
 
     this.isProcessingQueue = true;
+    const control = new TransferControl();
+    this.transferControls.set(next.id, control);
     next.status = 'uploading';
     this.renderQueue();
 
@@ -559,17 +624,22 @@ class CompanionApp {
         next.file,
         next.sha256,
         percent => {
+          if (next.status === 'cancelled') return;
           next.progressPercent = percent;
           this.renderQueue();
-        }
+        },
+        { signal: control.signal, waitUntilReady: () => control.waitUntilReady(), onCommit: () => { next.status = 'importing'; this.renderQueue(); } },
       );
       next.transferId = receipt.photoId;
       next.status = 'uploaded_and_verified';
       next.progressPercent = 100;
     } catch (e) {
-      next.status = 'failed';
-      next.errorMessage = String(e);
+      const currentStatus = this.queue.find(item => item.id === next.id)?.status;
+      if (!control.signal.aborted && currentStatus !== 'cancelled' && currentStatus !== 'paused') {
+        next.status = 'failed'; next.errorMessage = String(e);
+      }
     } finally {
+      this.transferControls.delete(next.id);
       this.isProcessingQueue = false;
       this.renderQueue();
       this.processQueue();

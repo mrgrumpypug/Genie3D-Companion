@@ -269,7 +269,7 @@ video {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 240px;
+  max-height: min(50dvh, 420px);
   overflow-y: auto;
 }
 
@@ -299,8 +299,24 @@ video {
 
 .queue-details {
   flex: 1;
+  min-width: 90px;
+  overflow-wrap: anywhere;
   font-size: 0.85rem;
 }
+
+.queue-item { flex-wrap: wrap; }
+.queue-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.queue-file-controls { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.transfer-button { width: 44px; height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 50%; color: var(--text-primary); background: var(--bg-elevated, #1c2438); cursor: pointer; touch-action: manipulation; }
+.transfer-button svg { width: 22px; height: 22px; fill: currentColor; }
+.transfer-button:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 3px; }
+.transfer-stop { color: #ff9b91; }
+.transfer-ring { width: 44px; height: 44px; flex-shrink: 0; }
+.transfer-ring circle { fill: none; stroke-width: 3; }
+.transfer-ring-track { stroke: #30394e; }
+.transfer-ring-value { stroke: #8b5cf6; transform: rotate(-90deg); transform-origin: center; }
+.transfer-ring text { fill: var(--text-primary); font-size: 9px; text-anchor: middle; font-weight: 600; }
+@media (max-width: 420px) { .queue-file-controls { width: 100%; justify-content: flex-end; } }
 
 .queue-progress {
   height: 5px;
