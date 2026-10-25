@@ -9,6 +9,7 @@ export class ConnectionStateMachine {
   private listeners: StateListener[] = [];
   private heartbeatTimer: number | null = null;
   private checkingHeartbeat = false;
+  private lastFailure = '';
 
   constructor(initialDevice: PairedDeviceRecord | null) {
     if (initialDevice) {
@@ -57,12 +58,13 @@ export class ConnectionStateMachine {
     this.transition('connecting');
     try {
       this.transition('authenticating');
-      const isAlive = await ApiService.verifyHeartbeat(this.pairedDevice);
+      const isAlive = await ApiService.verifyHeartbeat(this.pairedDevice, message => { this.lastFailure = message; });
       if (isAlive) {
+        this.lastFailure = '';
         this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');
         this.startHeartbeat();
       } else {
-        this.transition('paired_offline', this.pairedDevice.remote ? 'Computer has not answered the secure connection check' : 'Desktop unreachable on local network');
+        this.transition('paired_offline', this.lastFailure || (this.pairedDevice.remote ? 'Computer has not answered the secure connection check' : 'Desktop unreachable on local network'));
         if (this.pairedDevice.remote) this.startHeartbeat();
       }
     } catch {
@@ -86,16 +88,19 @@ export class ConnectionStateMachine {
       this.checkingHeartbeat = true;
       const device = this.pairedDevice;
       try {
-      const ok = await ApiService.verifyHeartbeat(this.pairedDevice);
+      const ok = await ApiService.verifyHeartbeat(this.pairedDevice, message => { this.lastFailure = message; });
       if (this.pairedDevice !== device) return;
       if (!ok) {
         if (this.currentStatus === 'connected_local' || this.currentStatus === 'connected_remote') {
-          this.transition('reconnecting', 'Lost heartbeat from desktop');
+          this.transition('reconnecting', this.lastFailure || 'Lost heartbeat from desktop');
         } else if (this.currentStatus === 'reconnecting') {
-          this.transition('paired_offline', 'Desktop offline');
+          this.transition('paired_offline', this.lastFailure || 'Desktop offline');
           if (!this.pairedDevice.remote) this.stopHeartbeat();
+        } else if (this.currentStatus === 'paired_offline') {
+          this.transition('paired_offline', this.lastFailure || 'Computer has not answered the secure connection check');
         }
       } else {
+        this.lastFailure = '';
         if (this.currentStatus === 'reconnecting' || (this.pairedDevice.remote && this.currentStatus === 'paired_offline')) {
           this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');
         } else if (this.currentStatus === 'connected_remote') {

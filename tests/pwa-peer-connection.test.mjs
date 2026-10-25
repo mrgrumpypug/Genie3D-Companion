@@ -48,6 +48,8 @@ function setup(t) {
 test('saved peer pairing reaches encrypted heartbeat, upload and generation through actual PWA service wrappers', async t => {
   const control = setup(t); const device = record('peer://genie3d-v1');
   const machine = new ConnectionStateMachine(device); t.after(() => machine.disconnect());
+  let lastMessage;
+  machine.addListener((_status,message) => { lastMessage = message; });
   assert.equal(machine.getStatus(), 'paired_offline');
   await machine.connect();
   assert.equal(machine.getStatus(), 'connected_remote');
@@ -58,8 +60,10 @@ test('saved peer pairing reaches encrypted heartbeat, upload and generation thro
   assert.equal((await ApiService.startRemoteGeneration(device, ['verified-receipt'])).jobId, 'actual-command-job');
   assert.equal((await ApiService.fetchJobStatus(device, 'actual-command-job')).progressPercent, 37.5);
   control.setOnline(false); await control.tick(); assert.equal(machine.getStatus(), 'reconnecting');
+  assert.equal(lastMessage, 'Computer unreachable');
   await control.tick(); assert.equal(machine.getStatus(), 'paired_offline');
   control.setOnline(true); await control.tick(); assert.equal(machine.getStatus(), 'connected_remote');
+  assert.equal(lastMessage, undefined);
 });
 
 test('direct HTTPS still delegates, unsupported old broker records remain offline without any transport call', async t => {

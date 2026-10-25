@@ -21,11 +21,13 @@ export class ApiService {
     return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
-  static async verifyHeartbeat(device: PairedDeviceRecord): Promise<boolean> {
+  static async verifyHeartbeat(device: PairedDeviceRecord, onFailure?: (message: string) => void): Promise<boolean> {
     try {
       if (device.remote) {
         const res = await remoteCommand(device.remote, { type: 'ping' });
-        return res?.connected === true;
+        if (res?.connected === true) return true;
+        onFailure?.('The computer answered but did not verify the secure session.');
+        return false;
       }
       const response = await fetch(`${device.desktopEndpoint}/api/v1/session/heartbeat`, {
         method: 'GET',
@@ -33,8 +35,10 @@ export class ApiService {
           'Authorization': `Bearer ${device.accessToken}`,
         },
       });
+      if (!response.ok) onFailure?.(`The computer rejected the connection check (${response.status}).`);
       return response.ok;
-    } catch {
+    } catch (error) {
+      onFailure?.(error instanceof Error ? error.message : 'The secure connection check failed.');
       return false;
     }
   }

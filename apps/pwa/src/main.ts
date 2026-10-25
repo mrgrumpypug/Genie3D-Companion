@@ -7,6 +7,7 @@ import { requestPairing } from '../../../packages/pairing-client/client';
 import { PEER_SERVICE } from '../../../packages/pairing-client/peerDiscovery';
 
 const escapeText = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+const CONNECTION_BUILD = '25 Oct · connection check 2';
 
 class CompanionApp {
   private stateMachine: ConnectionStateMachine;
@@ -65,6 +66,11 @@ class CompanionApp {
           <div id="connection-details" style="font-size: 0.9rem; color: var(--text-secondary);">
             Not paired yet. Scan the QR code on your Genie3D computer screen, or tap "Enter Code / Pair".
           </div>
+          <details style="margin-top:12px;font-size:0.8rem;color:var(--text-secondary)">
+            <summary>Connection details</summary>
+            <p id="connection-check-details" style="overflow-wrap:anywhere"></p>
+            <button class="btn-secondary" id="btn-check-connection">Check connection again</button>
+          </details>
         </section>
 
         <section class="card scan-card">
@@ -294,6 +300,7 @@ class CompanionApp {
   }
 
   private setupListeners(): void {
+    document.getElementById('btn-check-connection')?.addEventListener('click', () => void this.stateMachine.connect());
     this.stateMachine.addListener((status, msg) => {
       const dot = document.getElementById('status-dot');
       const text = document.getElementById('status-text');
@@ -302,6 +309,11 @@ class CompanionApp {
 
       dot.className = 'status-dot';
       const dev = this.stateMachine.getDevice();
+      const checkDetails = document.getElementById('connection-check-details');
+      if (checkDetails) {
+        const connection = dev?.remote?.service === PEER_SERVICE ? 'Peer connection' : dev?.remote ? 'Direct HTTPS' : dev ? 'Local Wi-Fi connection' : 'Not paired';
+        checkDetails.textContent = `${CONNECTION_BUILD}. ${connection}. ${msg || status}.`;
+      }
       switch (status) {
         case 'connected_local':
           dot.classList.add('online');
@@ -321,6 +333,7 @@ class CompanionApp {
         case 'authenticating':
           dot.classList.add('warning');
           text.textContent = status === 'connecting' ? 'Connecting...' : 'Authenticating...';
+          details.textContent = 'Checking the saved secure connection. Keep Genie3D open on your computer.';
           break;
         case 'reconnecting':
           dot.classList.add('warning');
@@ -329,7 +342,7 @@ class CompanionApp {
           break;
         case 'paired_offline':
           text.textContent = 'Paired / Offline';
-          details.textContent = `Paired with your computer (Waiting for Genie3D to be open on the computer).`;
+          details.textContent = msg ? `Paired, but the connection check failed: ${msg}` : 'Pairing is saved. Checking whether your computer is reachable.';
           break;
         case 'connection_failed':
           dot.classList.add('error');
