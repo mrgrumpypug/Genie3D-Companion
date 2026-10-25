@@ -7,7 +7,8 @@ public struct DesktopProjectItem: Identifiable, Decodable {
     public let photoCount: Int
 }
 
-public struct ProjectsView: View {
+@MainActor public struct ProjectsView: View {
+    @ObservedObject private var workspaceModel = DesktopWorkspaceModel.shared
     @ObservedObject var networkService = NetworkService.shared
     @State private var projects: [DesktopProjectItem] = []
     @State private var isLoading: Bool = false
@@ -20,7 +21,20 @@ public struct ProjectsView: View {
                 Color(red: 11/255, green: 16/255, blue: 32/255)
                     .edgesIgnoringSafeArea(.all)
                 
-                if !networkService.connectionState.isConnected {
+                if networkService.currentDesktop?.remote == true {
+                    List {
+                        Section("Current desktop project") {
+                            if let workspace = workspaceModel.workspace {
+                                Text(workspace.project.isEmpty ? "Untitled project" : workspace.project).font(.headline)
+                                Text("\(workspace.mode) · \(workspace.stage)")
+                                Text(workspaceModel.synchronized ? "Synchronized with desktop." : "Last known state. Reconnect to synchronize.").font(.footnote)
+                                ForEach(workspace.inputs.filter { $0.role == "result" }) { input in Text(input.name + (input.selected ? " · Selected" : "")) }
+                            } else { Text("Connect to synchronize the current desktop workspace.") }
+                            Text("Review inputs, results and supported actions from Home.").font(.footnote)
+                            Button("Refresh workspace") { Task { await workspaceModel.refresh() } }
+                        }
+                    }
+                } else if !networkService.connectionState.isConnected {
                     VStack(spacing: 12) {
                         Image(systemName: "wifi.slash")
                             .font(.system(size: 48))

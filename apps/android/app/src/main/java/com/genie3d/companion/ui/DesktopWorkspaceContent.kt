@@ -17,7 +17,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.genie3d.companion.network.*
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -59,16 +58,27 @@ import java.io.File
         for (uri in uris.take(20)) {
             try {
                 if (NetworkService.shared.uploadQueue.value.size >= 20) { importError = "The queue supports up to 20 photos."; break }
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(33554433) } ?: error("Photo unavailable.")
-                require(bytes.size <= 33554432) { "Choose photos up to 32 MiB." }
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("Photo cannot be read.")
-                val file = File.createTempFile("gallery-", ".jpg", context.cacheDir)
-                try { file.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) } } finally { bitmap.recycle() }
+                val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val output = java.io.ByteArrayOutputStream(); val buffer = ByteArray(8192)
+                    while (true) { val count = stream.read(buffer); if (count < 0) break; require(output.size() + count <= 33554432) { "Choose photos up to 32 MiB." }; output.write(buffer, 0, count) }
+                    output.toByteArray()
+                } ?: error("Photo unavailable.")
+                val extensionName = when {
+                    bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() -> ".jpg"
+                    bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() -> ".png"
+                    bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" && String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> ".webp"
+                    else -> null
+                }
+                val file = File.createTempFile("gallery-", extensionName ?: ".jpg", context.cacheDir)
+                if (extensionName != null) file.writeBytes(bytes)
+                else {
+                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("Photo cannot be read.")
+                    try { file.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) } } finally { bitmap.recycle() }
+                }
                 NetworkService.shared.enqueuePhoto(file, file.name, null)
             } catch (error: Exception) { importError = error.message ?: "Photo import failed." }
         }
     }
-    LaunchedEffect(Unit) { while (true) { service.refresh(); delay(2500) } }
     LaunchedEffect(workspace?.revision) { if (!dirty) { prompt = workspace?.prompt ?: ""; promptRevision = workspace?.revision ?: "" } }
     val canEdit = synced && connection.isConnected && !pending && workspace?.busy != true
     Card(Modifier.fillMaxWidth()) {

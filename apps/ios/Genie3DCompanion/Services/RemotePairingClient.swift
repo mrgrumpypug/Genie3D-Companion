@@ -171,10 +171,15 @@ public enum RemotePairingClient {
         guard let record = load() else { throw error("Pair this phone again.") }
         return try await command(record, ["type": "job_status", "jobId": id])
     }
-    static func upload(data: Data, name: String) async throws -> String {
+    static func controlUpload(_ id: String, _ action: String) async throws -> Bool {
+        guard let record = peerRecord() else { throw error("Pair with Companion 2.0 for transfer controls.") }
+        let reply = try await PeerTransport.shared.execute(["action": "upload_control", "record": record, "uploadId": id, "control": action])
+        return reply["applied"] as? Bool == true
+    }
+    static func upload(data: Data, name: String, uploadId: String = UUID().uuidString) async throws -> String {
         if let record = peerRecord() {
             guard !data.isEmpty, data.count <= 32 * 1024 * 1024 else { throw error("Image must be at most 32 MiB.") }
-            let receipt = try await PeerTransport.shared.execute(["action": "upload", "record": record, "bytes": data.base64EncodedString(), "name": name])
+            let receipt = try await PeerTransport.shared.execute(["action": "upload", "uploadId": uploadId, "record": record, "bytes": data.base64EncodedString(), "name": name])
             guard let transfer = receipt["transfer"] as? String else { throw error("Desktop did not verify this photo.") }; return transfer
         }
         guard let record = load() else { throw error("Pair this phone again.") }

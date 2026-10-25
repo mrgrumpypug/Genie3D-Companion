@@ -26,6 +26,7 @@ object PeerTransport {
     private var webView: WebView? = null
     private val ready = CompletableDeferred<Unit>()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
+    @Volatile var onUpload: ((String, String, Double) -> Unit)? = null
     private var onNumber: ((String) -> Unit)? = null
     private val httpsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val httpsTasks = ConcurrentHashMap<String, Job>()
@@ -49,6 +50,7 @@ object PeerTransport {
                     try {
                         val value = JSONObject(text)
                         when (value.optString("type")) {
+                            "upload" -> post { onUpload?.invoke(value.optString("uploadId"), value.optString("state"), value.optDouble("progress", 0.0)) }
                             "ready" -> ready.complete(Unit)
                             "sas" -> post { onNumber?.invoke(value.getString("number")) }
                             "https_cancel" -> post { httpsTasks.remove(value.getString("id"))?.cancel() }

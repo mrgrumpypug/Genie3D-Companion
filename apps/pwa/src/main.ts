@@ -120,9 +120,10 @@ class CompanionApp {
         </div><div data-screen="projects" hidden>
         <section class="card">
           <div class="card-title">
-            <span>Target Project</span>
+            <span>Current Desktop Project</span>
             <span id="project-count-badge" style="font-size: 0.75rem; color: var(--text-muted);">0 projects</span>
           </div>
+          <div id="current-project-summary">Connect to synchronize the current desktop workspace.</div><button class="btn-secondary" id="btn-project-workspace">Open workspace</button>
           <select id="project-select" style="width: 100%; padding: 8px; background: var(--bg-surface); border: 1px solid var(--border-subtle); color: var(--text-primary); border-radius: 6px;">
             <option value="">Default Intake</option>
           </select>
@@ -264,6 +265,7 @@ class CompanionApp {
       if (button) this.controlTransfer(button.dataset.transfer!, button.dataset.action!);
     });
     document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => button.addEventListener('click', () => this.showTab(button.dataset.tab!)));
+    document.getElementById('btn-project-workspace')?.addEventListener('click', () => this.showTab('home'));
     document.getElementById('btn-open-capture')?.addEventListener('click', () => this.showTab('capture'));
     for (const id of ['btn-open-transfers', 'btn-capture-queue']) document.getElementById(id)?.addEventListener('click', () => this.showTab('transfers'));
     document.getElementById('btn-settings-pair')?.addEventListener('click', () => this.showCodePairing());
@@ -456,6 +458,7 @@ class CompanionApp {
     const dev = this.stateMachine.getDevice();
     if (!dev) return;
     try {
+      if (dev.remote) { const select = document.getElementById('project-select'); if (select) select.hidden = true; const badge = document.getElementById('project-count-badge'); if (badge) badge.textContent = 'Current workspace'; await this.workspace?.refresh(); return; }
       this.projects = await ApiService.fetchProjects(dev);
       const select = document.getElementById('project-select') as HTMLSelectElement;
       const badge = document.getElementById('project-count-badge');

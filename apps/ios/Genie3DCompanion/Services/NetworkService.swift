@@ -11,6 +11,7 @@ public final class NetworkService: ObservableObject {
     @Published public var generationMessage = ""
     @Published public var generationProgress = 0.0
     @Published public var generationRunning = false
+    private var remoteUploadID: String?
     private var verifiedTransfers: [String: String] = [:]
     private var generationTask: Task<Void, Never>?
     private var heartbeatChecking = false
@@ -45,6 +46,8 @@ public final class NetworkService: ObservableObject {
     }
     
     public func forgetDesktop() {
+        for index in uploadQueue.indices where uploadQueue[index].status != .uploadedAndVerified { uploadQueue[index].status = .cancelled }
+        remoteUploadID = nil
         generationTask?.cancel(); generationTask = nil
         verifiedTransfers.removeAll(); generationRunning = false; generationMessage = ""
         if currentDesktop?.remote == true { RemotePairingClient.forget() }
@@ -187,8 +190,26 @@ public final class NetworkService: ObservableObject {
         }
     }
     
+    @MainActor public func controlTransfer(_ id: String, _ action: String) async {
+        guard let index = uploadQueue.firstIndex(where: { $0.id == id }), currentDesktop?.remote == true else { return }
+        let state = uploadQueue[index].status
+        guard state != .importing && state != .uploadedAndVerified && state != .cancelled else { return }
+        if remoteUploadID == id {
+            do { guard try await RemotePairingClient.controlUpload(id, action) else { return } }
+            catch { uploadQueue[index].errorMessage = error.localizedDescription; return }
+            guard uploadQueue.indices.contains(index), uploadQueue[index].id == id, ![TransferItemStatus.importing, .cancelled, .uploadedAndVerified].contains(uploadQueue[index].status) else { return }
+            uploadQueue[index].status = action == "cancel" ? .cancelled : action == "pause" ? .paused : .uploading
+        } else { uploadQueue[index].status = action == "cancel" ? .cancelled : action == "pause" ? .paused : .pending }
+        processNextQueueItem()
+    }
+    @MainActor public func cancelAllTransfers() async {
+        let active = remoteUploadID
+        for index in uploadQueue.indices where uploadQueue[index].id != active && [.pending, .paused, .failed].contains(uploadQueue[index].status) { uploadQueue[index].status = .cancelled }
+        if let active { await controlTransfer(active, "cancel") }
+    }
+
     public func processNextQueueItem() {
-        if currentDesktop?.remote == true && uploadQueue.contains(where: { $0.status == .uploading }) { return }
+        if currentDesktop?.remote == true && remoteUploadID != nil { return }
         guard connectionState.isConnected,
               let desktop = currentDesktop,
               let index = uploadQueue.firstIndex(where: { $0.status == .pending }) else {
@@ -199,20 +220,29 @@ public final class NetworkService: ObservableObject {
         let item = uploadQueue[index]
 
         if desktop.remote == true {
+            remoteUploadID = item.id
             Task {
+                await MainActor.run {
+                    PeerTransport.shared.onUpload = { [weak self] id, stage, progress in
+                        guard let self, let index = self.uploadQueue.firstIndex(where: { $0.id == id }), self.uploadQueue[index].status != .cancelled else { return }
+                        if stage == "importing" { self.uploadQueue[index].status = .importing }
+                        self.uploadQueue[index].progress = max(0, min(1, progress / 100))
+                    }
+                }
                 var failure: String?
                 var transfer: String?
-                do { transfer = try await RemotePairingClient.upload(data: Data(contentsOf: item.localFileURL), name: item.filename) }
+                do { transfer = try await RemotePairingClient.upload(data: Data(contentsOf: item.localFileURL), name: item.filename, uploadId: item.id) }
                 catch { failure = error.localizedDescription }
                 let completedTransfer = transfer
                 let completedFailure = failure
                 await MainActor.run {
+                    if self.remoteUploadID == item.id { self.remoteUploadID = nil }
                     guard self.currentDesktop?.deviceId == desktop.deviceId else { return }
                     guard let i = self.uploadQueue.firstIndex(where: { $0.id == item.id }) else { return }
                     if let transfer = completedTransfer { self.verifiedTransfers[item.id] = transfer }
-                    self.uploadQueue[i].status = completedFailure == nil ? .uploadedAndVerified : .failed
+                    if self.uploadQueue[i].status != .cancelled { self.uploadQueue[i].status = completedFailure == nil ? .uploadedAndVerified : .failed }
                     self.uploadQueue[i].progress = completedFailure == nil ? 1.0 : 0
-                    self.uploadQueue[i].errorMessage = completedFailure
+                    self.uploadQueue[i].errorMessage = self.uploadQueue[i].status == .cancelled ? nil : completedFailure
                     self.processNextQueueItem()
                 }
             }
@@ -229,7 +259,7 @@ public final class NetworkService: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(desktop.token)", forHTTPHeaderField: "Authorization")
-        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        request.setValue(item.localFileURL.pathExtension.lowercased() == "png" ? "image/png" : item.localFileURL.pathExtension.lowercased() == "webp" ? "image/webp" : "image/jpeg", forHTTPHeaderField: "Content-Type")
         request.setValue(item.filename, forHTTPHeaderField: "x-genie-filename")
         request.setValue(item.checksumSha256, forHTTPHeaderField: "x-genie-checksum-sha256")
         request.setValue(item.id, forHTTPHeaderField: "x-genie-photo-id")

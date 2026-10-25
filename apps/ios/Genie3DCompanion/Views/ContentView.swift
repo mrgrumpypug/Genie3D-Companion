@@ -38,5 +38,6 @@ public struct ContentView: View {
                 .tag(4)
         }
         .accentColor(.blue)
+        .task { while !Task.isCancelled { await DesktopWorkspaceModel.shared.refresh(); try? await Task.sleep(nanoseconds: 2_500_000_000) } }
     }
 }

@@ -106,7 +106,6 @@ import UniformTypeIdentifiers
                 Section { Button("Transfer activity") { selectedTab = 3 } }
             }
             .navigationTitle("Genie3D")
-            .task { while !Task.isCancelled { await model.refresh(); try? await Task.sleep(nanoseconds: 2_500_000_000) } }
             .onChange(of: model.workspace?.revision) { _, _ in if !promptDirty { prompt = model.workspace?.prompt ?? ""; promptRevision = model.workspace?.revision ?? "" } }
             .fileExporter(isPresented: $savingDownload, document: downloadFile, contentType: UTType(filenameExtension: "glb") ?? .data, defaultFilename: downloadName) { result in
                 switch result { case .success: model.message = "GLB saved to your chosen phone location."; case .failure(let error): model.message = error.localizedDescription }
@@ -124,10 +123,10 @@ import UniformTypeIdentifiers
                     importError = ""
                     for photo in photos {
                         do {
-                            guard let data = try await photo.loadTransferable(type: Data.self), data.count <= 32 * 1024 * 1024, let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.95), jpeg.count <= 32 * 1024 * 1024 else { importError = "Choose images up to 32 MiB."; continue }
+                            guard let data = try await photo.loadTransferable(type: Data.self) else { importError = "Photo unavailable."; continue }
                             guard networkService.uploadQueue.count < 20 else { importError = "The queue supports up to 20 photos."; break }
-                            let name = "gallery-\(UUID().uuidString).jpg", url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
-                            try jpeg.write(to: url, options: .atomic); networkService.enqueuePhoto(fileURL: url, filename: name, metadata: nil)
+                            let prepared = try CompanionPhotoImport.prepare(data)
+                            networkService.enqueuePhoto(fileURL: prepared.url, filename: prepared.name, metadata: nil)
                         } catch { importError = error.localizedDescription }
                     }
                     selectedPhotos = []

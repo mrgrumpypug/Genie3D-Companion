@@ -57,6 +57,9 @@ data class CapturedFrameMetadata(
 enum class TransferStatus {
     PENDING,
     UPLOADING,
+    PAUSED,
+    CANCELLED,
+    IMPORTING,
     UPLOADED_AND_VERIFIED,
     FAILED
 }

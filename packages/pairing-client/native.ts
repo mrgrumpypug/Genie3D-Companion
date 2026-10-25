@@ -1,3 +1,4 @@
+import { TransferControl } from './transferControl';
 import { workspaceRequest, downloadWorkspaceFile } from './workspaceClient';
 import type { WorkspaceCommand } from './workspace';
 // Bundled into the existing native apps. No hosted JavaScript or separate VPN app.
@@ -11,6 +12,7 @@ const host = globalThis as typeof globalThis & {
   geniePeer?: unknown;
   genieNativeHttps?: (url: string, pin: string, body: unknown, signal?: AbortSignal) => Promise<unknown>;
 };
+const uploads = new Map<string, { control: TransferControl; committing: boolean }>();
 let active: RemoteDevice | null = null;
 let remembered: KnownDirectComputer | undefined;
 function emit(value: unknown): void {
@@ -28,7 +30,7 @@ host.genieNativeHttps = (url, pin, body, signal) => new Promise((resolve, reject
   if (signal?.aborted) { cancel(); return; }
   emit({ type: 'https', id, url, pin, body });
 });
-async function execute(input: string | { action: string; record?: RemoteDevice; known?: KnownDirectComputer; code?: string; command?: Record<string, unknown>; bytes?: string; name?: string; download?: import('./workspace').WorkspaceDownload }): Promise<unknown> {
+async function execute(input: string | { action: string; record?: RemoteDevice; known?: KnownDirectComputer; code?: string; command?: Record<string, unknown>; bytes?: string; name?: string; download?: import('./workspace').WorkspaceDownload; uploadId?: string; control?: string }): Promise<unknown> {
   const request = typeof input === 'string' ? JSON.parse(input) : input;
   if (request.action === 'pair') {
     const known = request.known || remembered || (active ? { service: active.service, desktopPublicKey: active.desktopPublicKey, tlsPin: active.tlsPin } : undefined);
@@ -41,12 +43,24 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
     }
     return record;
   }
-  if (request.action === 'forget') { if (active) closePeerSession(active.deviceId); active = null; return {}; }
+  if (request.action === 'forget') { for (const entry of uploads.values()) entry.control.cancel(); uploads.clear(); if (active) closePeerSession(active.deviceId); active = null; return {}; }
   if (!request.record || (!request.record.service.startsWith('direct:https://') && request.record.service !== PEER_SERVICE)) throw new Error('Pair this phone again.');
   if (active && active.deviceId !== request.record.deviceId) closePeerSession(active.deviceId);
   active = request.record;
   if (active.service.startsWith('direct:https://')) {
     remembered = { service: active.service, desktopPublicKey: active.desktopPublicKey, ...(active.tlsPin ? { tlsPin: active.tlsPin } : {}) };
+  }
+  if (request.action === 'upload_control') {
+    const id = request.uploadId;
+    if (!id || !/^[a-zA-Z0-9-]{1,80}$/.test(id) || !['pause', 'resume', 'cancel'].includes(request.control || '')) throw new Error('Invalid transfer control.');
+    const key = `${active!.deviceId}:${id}`;
+    let entry = uploads.get(key);
+    if (!entry) { if (uploads.size >= 32) throw new Error('Transfer controls are busy.'); entry = { control: new TransferControl(), committing: false }; uploads.set(key, entry); }
+    if (entry.committing) return { applied: false };
+    if (request.control === 'pause') entry.control.pause();
+    if (request.control === 'resume') entry.control.resume();
+    if (request.control === 'cancel') entry.control.cancel();
+    return { applied: true };
   }
   if (request.action === 'download' && request.download) return { bytes: toBase64(await downloadWorkspaceFile(active!, request.download)), name: request.download.name };
   if (request.action === 'workspace') return workspaceRequest(active!, (request.command || { type: 'workspace_get' }) as unknown as WorkspaceCommand);
@@ -56,7 +70,15 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
     const bytes = fromBase64(request.bytes);
     const mime = bytes[0] === 0x89 && bytes[1] === 0x50 ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'image/jpeg' : bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45 ? 'image/webp' : '';
     if (!mime) throw new Error('Use PNG, JPEG or WebP images.');
-    return uploadRemote(active!, new File([bytes], request.name || 'photo.jpg', { type: mime }), undefined, { directOnly: true });
+    const id = request.uploadId || crypto.randomUUID(), key = `${active!.deviceId}:${id}`;
+    if (!uploads.has(key) && uploads.size >= 32) throw new Error('Transfer queue is busy.');
+    const entry = uploads.get(key) || { control: new TransferControl(), committing: false }; uploads.set(key, entry);
+    try {
+      return await uploadRemote(active!, new File([bytes], request.name || 'photo.jpg', { type: mime }), progress => emit({ type: 'upload', uploadId: id, state: 'uploading', progress }), {
+        directOnly: true, signal: entry.control.signal, waitUntilReady: () => entry.control.waitUntilReady(),
+        onCommit: () => { entry.committing = true; emit({ type: 'upload', uploadId: id, state: 'importing', progress: 100 }); },
+      });
+    } finally { uploads.delete(key); }
   }
   throw new Error('Unknown peer operation.');
 }

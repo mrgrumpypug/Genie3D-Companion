@@ -76,6 +76,9 @@ public struct CapturedFrameMetadata: Codable, Identifiable {
 public enum TransferItemStatus: String, Codable {
     case pending
     case uploading
+    case paused
+    case cancelled
+    case importing
     case uploadedAndVerified = "uploaded_and_verified"
     case failed
 }

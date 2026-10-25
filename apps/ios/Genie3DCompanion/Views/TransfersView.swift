@@ -47,10 +47,16 @@ public struct TransfersView: View {
                                         .foregroundColor(statusColor(for: item.status))
                                 }
                                 
+                                if networkService.currentDesktop?.remote == true && [.pending, .uploading, .paused, .failed].contains(item.status) {
+                                    HStack {
+                                        if item.status != .failed { Button(item.status == .paused ? "Resume" : "Pause") { Task { await networkService.controlTransfer(item.id, item.status == .paused ? "resume" : "pause") } }.buttonStyle(.borderless) }
+                                        Button("Cancel", role: .destructive) { Task { await networkService.controlTransfer(item.id, "cancel") } }.buttonStyle(.borderless)
+                                    }
+                                }
                                 Spacer()
                                 
-                                if item.status == .uploading {
-                                    ProgressView()
+                                if item.status == .uploading || item.status == .importing {
+                                    VStack { ProgressView(); Text("\(Int(item.progress * 100))%").font(.caption2) }
                                         .progressViewStyle(CircularProgressViewStyle(tint: .blue))
                                 } else if item.status == .uploadedAndVerified {
                                     Image(systemName: "checkmark.circle.fill")
@@ -81,15 +87,10 @@ public struct TransfersView: View {
                     importError = ""
                     for photo in photos {
                         do {
-                            guard let data = try await photo.loadTransferable(type: Data.self), data.count <= 32 * 1024 * 1024,
-                                  let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.95), jpeg.count <= 32 * 1024 * 1024 else {
-                                importError = "Could not import a photo. Choose images up to 32 MiB."; continue
-                            }
+                            guard let data = try await photo.loadTransferable(type: Data.self) else { importError = "Photo unavailable."; continue }
                             guard networkService.uploadQueue.count < 20 else { importError = "The queue supports up to 20 photos."; break }
-                            let name = "gallery-\(UUID().uuidString).jpg"
-                            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-                            try jpeg.write(to: url, options: .atomic)
-                            networkService.enqueuePhoto(fileURL: url, filename: name, metadata: nil)
+                            let prepared = try CompanionPhotoImport.prepare(data)
+                            networkService.enqueuePhoto(fileURL: prepared.url, filename: prepared.name, metadata: nil)
                             await Task.yield()
                         } catch { importError = error.localizedDescription }
                     }
@@ -102,6 +103,7 @@ public struct TransfersView: View {
                         .disabled(networkService.generationRunning || networkService.uploadQueue.contains { $0.status == .uploading } || networkService.uploadQueue.isEmpty)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
+                    if networkService.currentDesktop?.remote == true { Button("Cancel all") { Task { await networkService.cancelAllTransfers() } } }
                     Button("Retry Failed") {
                         for i in 0..<networkService.uploadQueue.count {
                             if networkService.uploadQueue[i].status == .failed {
@@ -119,7 +121,9 @@ public struct TransfersView: View {
     private func statusColor(for status: TransferItemStatus) -> Color {
         switch status {
         case .uploadedAndVerified: return .green
-        case .uploading: return .blue
+        case .uploading, .importing: return .blue
+        case .paused: return .orange
+        case .cancelled: return .gray
         case .pending: return .orange
         case .failed: return .red
         }

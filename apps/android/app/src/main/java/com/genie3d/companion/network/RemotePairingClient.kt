@@ -215,11 +215,16 @@ object RemotePairingClient {
         val record = load() ?: error("Pair this phone again.")
         command(record, JSONObject().put("type", "job_status").put("jobId", id))
     }
-    suspend fun upload(file: File, name: String): String = withContext(Dispatchers.IO) {
+    suspend fun controlUpload(id: String, action: String): Boolean {
+        val record = load() ?: error("Pair with Companion 2.0 for transfer controls.")
+        check(record.has("peerRecord")) { "Pair with Companion 2.0 for transfer controls." }
+        return PeerTransport.execute(context, JSONObject().put("action", "upload_control").put("record", record.getJSONObject("peerRecord")).put("uploadId", id).put("control", action)).optBoolean("applied")
+    }
+    suspend fun upload(file: File, name: String, uploadId: String = UUID.randomUUID().toString()): String = withContext(Dispatchers.IO) {
         val record = load() ?: error("Pair this phone again.")
         require(file.length() in 1..33554432L) { "Image must be at most 32 MiB." }
         if (record.has("peerRecord")) {
-            val receipt = PeerTransport.execute(context, JSONObject().put("action", "upload").put("record", record.getJSONObject("peerRecord")).put("bytes", b64(file.readBytes())).put("name", name))
+            val receipt = PeerTransport.execute(context, JSONObject().put("action", "upload").put("uploadId", uploadId).put("record", record.getJSONObject("peerRecord")).put("bytes", b64(file.readBytes())).put("name", name))
             val transfer = receipt.optString("transfer", "")
             check(transfer.isNotEmpty()) { "Desktop did not verify this photo." }
             return@withContext transfer

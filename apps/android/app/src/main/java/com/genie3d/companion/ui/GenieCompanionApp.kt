@@ -29,6 +29,7 @@ import com.genie3d.companion.ui.theme.*
 
 @Composable
 fun GenieCompanionApp(onStartCapture: () -> Unit) {
+    LaunchedEffect(Unit) { while (true) { com.genie3d.companion.network.DesktopWorkspaceService.refresh(); kotlinx.coroutines.delay(2500) } }
     var selectedTab by remember { mutableIntStateOf(0) }
     val networkService = NetworkService.shared
     val connectionState by networkService.connectionState.collectAsState()
@@ -108,7 +109,7 @@ fun GenieCompanionApp(onStartCapture: () -> Unit) {
                 1 -> CaptureScreen(onPhotoCaptured = { file ->
                     networkService.enqueuePhoto(file, file.name, null)
                 })
-                2 -> ProjectsScreen()
+                2 -> ProjectsScreen(onOpenWorkspace = { selectedTab = 0 })
                 3 -> TransfersScreen(
                     queue = queue,
                     desktop = desktop,
@@ -324,7 +325,7 @@ fun TransfersScreen(
 ) {
     val hasVerified = queue.any { it.status == TransferStatus.UPLOADED_AND_VERIFIED }
     val hasFailed = queue.any { it.status == TransferStatus.FAILED }
-    val hasUploading = queue.any { it.status == TransferStatus.UPLOADING }
+    val hasUploading = queue.any { it.status in listOf(TransferStatus.UPLOADING, TransferStatus.PAUSED, TransferStatus.IMPORTING) }
 
     Column(
         modifier = Modifier
@@ -354,6 +355,7 @@ fun TransfersScreen(
             }
         }
 
+        if (desktop?.remote == true) { TextButton(onClick = { NetworkService.shared.cancelAllTransfers() }) { Text("Cancel all transfers") } }
         if (desktop?.remote == true && hasVerified) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = BgSecondary),
@@ -406,10 +408,19 @@ fun TransfersScreen(
                             Icon(Icons.Default.Photo, contentDescription = null, tint = AccentBlue)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.filename, fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                            if (desktop?.remote == true && item.status in listOf(TransferStatus.PENDING, TransferStatus.UPLOADING, TransferStatus.PAUSED, TransferStatus.FAILED)) {
+                                Row {
+                                    if (item.status != TransferStatus.FAILED) TextButton(onClick = { NetworkService.shared.controlTransfer(item.id, if (item.status == TransferStatus.PAUSED) "resume" else "pause") }) { Text(if (item.status == TransferStatus.PAUSED) "Resume" else "Pause") }
+                                    TextButton(onClick = { NetworkService.shared.controlTransfer(item.id, "cancel") }) { Text("Cancel") }
+                                }
+                            }
                                 item.errorMessage?.let {
                                     Text(it, fontSize = 11.sp, color = StatusRed)
                                 }
                                 Text(item.status.name, fontSize = 11.sp, color = Color.Gray)
+                            }
+                            if (item.status == TransferStatus.UPLOADING || item.status == TransferStatus.IMPORTING) {
+                                Column { CircularProgressIndicator(progress = { item.progress }, modifier = Modifier.size(24.dp)); Text("${(item.progress * 100).toInt()}%", fontSize = 11.sp) }
                             }
                             if (item.status == TransferStatus.UPLOADED_AND_VERIFIED) {
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = StatusGreen)
@@ -423,9 +434,23 @@ fun TransfersScreen(
 }
 
 @Composable
-fun ProjectsScreen() {
-    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-        Text("Projects view synchronized with desktop", color = Color.Gray)
+fun ProjectsScreen(onOpenWorkspace: () -> Unit) {
+    val workspace by com.genie3d.companion.network.DesktopWorkspaceService.workspace.collectAsState()
+    val synchronized by com.genie3d.companion.network.DesktopWorkspaceService.synchronized.collectAsState()
+    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Projects", style = MaterialTheme.typography.titleLarge)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Current desktop project", style = MaterialTheme.typography.titleMedium)
+                workspace?.let { current ->
+                    Text(current.project.ifEmpty { "Untitled project" })
+                    Text("${current.mode} · ${current.stage}")
+                    Text(if (synchronized) "Synchronized with desktop." else "Last known state. Reconnect to synchronize.")
+                    current.inputs.filter { it.role == "result" }.forEach { Text(it.name + if (it.selected) " · Selected" else "") }
+                } ?: Text("Connect to synchronize the current desktop workspace.")
+                Button(onClick = onOpenWorkspace) { Text("Open workspace") }
+            }
+        }
     }
 }
 

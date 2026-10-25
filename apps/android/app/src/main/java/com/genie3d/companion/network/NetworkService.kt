@@ -61,6 +61,7 @@ class NetworkService private constructor() {
     private var generationJob: Job? = null
 
     private var heartbeatRunnable: Runnable? = null
+    @Volatile private var activeUploadID: String? = null
     private var isUploading = false
     private val remoteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var persistence: KeystoreHelper? = null
@@ -69,6 +70,8 @@ class NetworkService private constructor() {
 
     fun setDesktop(desktop: PairedDesktop?) {
         if (desktop == null) {
+            _uploadQueue.value.filter { it.status != TransferStatus.UPLOADED_AND_VERIFIED }.forEach { it.status = TransferStatus.CANCELLED }
+            triggerQueueUpdate()
             generationJob?.cancel()
             generationJob = null
             verifiedTransfers.clear()
@@ -216,7 +219,7 @@ class NetworkService private constructor() {
     }
 
     fun beginNewBatch() {
-        if (_generationRunning.value || _uploadQueue.value.any { it.status == TransferStatus.UPLOADING }) return
+        if (isUploading || _generationRunning.value || _uploadQueue.value.any { it.status == TransferStatus.UPLOADING }) return
         _uploadQueue.value = emptyList()
         verifiedTransfers.clear()
         _generationMessage.value = ""
@@ -252,6 +255,28 @@ class NetworkService private constructor() {
         processNextQueueItem()
     }
 
+    fun controlTransfer(id: String, action: String) {
+        val item = _uploadQueue.value.firstOrNull { it.id == id } ?: return
+        if (_currentDesktop.value?.remote != true || item.status in listOf(TransferStatus.IMPORTING, TransferStatus.UPLOADED_AND_VERIFIED, TransferStatus.CANCELLED)) return
+        val active = activeUploadID == id || (isUploading && item.status == TransferStatus.UPLOADING)
+        if (!active) {
+            item.status = when(action) { "cancel" -> TransferStatus.CANCELLED; "pause" -> TransferStatus.PAUSED; else -> TransferStatus.PENDING }
+            triggerQueueUpdate(); processNextQueueItem(); return
+        }
+        remoteScope.launch {
+            try {
+                if (!RemotePairingClient.controlUpload(id, action) || item.status in listOf(TransferStatus.IMPORTING, TransferStatus.CANCELLED, TransferStatus.UPLOADED_AND_VERIFIED)) return@launch
+                item.status = when(action) { "cancel" -> TransferStatus.CANCELLED; "pause" -> TransferStatus.PAUSED; else -> TransferStatus.UPLOADING }
+            } catch (failure: Exception) { item.errorMessage = failure.message }
+            finally { triggerQueueUpdate() }
+        }
+    }
+    fun cancelAllTransfers() {
+        val active = activeUploadID
+        _uploadQueue.value.filter { it.id != active && it.status in listOf(TransferStatus.PENDING, TransferStatus.PAUSED, TransferStatus.FAILED) }.forEach { it.status = TransferStatus.CANCELLED }
+        triggerQueueUpdate(); if (active != null) controlTransfer(active, "cancel")
+    }
+
     fun processNextQueueItem() {
         if (isUploading) return
         val desktop = _currentDesktop.value ?: return
@@ -259,20 +284,30 @@ class NetworkService private constructor() {
 
         val item = _uploadQueue.value.firstOrNull { it.status == TransferStatus.PENDING } ?: return
         isUploading = true
+        activeUploadID = if (desktop.remote) item.id else null
         item.status = TransferStatus.UPLOADING
         triggerQueueUpdate()
 
         if (desktop.remote) {
             remoteScope.launch {
                 try {
-                    val transfer = RemotePairingClient.upload(item.localFile, item.filename)
+                    activeUploadID = item.id
+                    PeerTransport.onUpload = { id, state, progress ->
+                        _uploadQueue.value.firstOrNull { it.id == id && it.status != TransferStatus.CANCELLED }?.let { current ->
+                            if (state == "importing") current.status = TransferStatus.IMPORTING
+                            current.progress = (progress / 100).toFloat().coerceIn(0f, 1f); triggerQueueUpdate()
+                        }
+                    }
+                    val transfer = RemotePairingClient.upload(item.localFile, item.filename, item.id)
+                    if (_currentDesktop.value?.deviceId != desktop.deviceId) return@launch
                     verifiedTransfers[item.id] = transfer
                     item.status = TransferStatus.UPLOADED_AND_VERIFIED
                     item.progress = 1.0f
                 } catch (failure: Exception) {
-                    item.status = TransferStatus.FAILED
-                    item.errorMessage = failure.message
+                    if (item.status != TransferStatus.CANCELLED) item.status = TransferStatus.FAILED
+                    item.errorMessage = if (item.status == TransferStatus.CANCELLED) null else failure.message
                 } finally {
+                    if (activeUploadID == item.id) activeUploadID = null
                     isUploading = false
                     triggerQueueUpdate()
                     processNextQueueItem()

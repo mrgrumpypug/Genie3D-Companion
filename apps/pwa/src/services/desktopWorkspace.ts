@@ -84,6 +84,7 @@ export class DesktopWorkspace {
   private render() {
     const workspace = this.snapshot; if (!workspace) return;
     const openDetails = new Set([...this.element.querySelectorAll('details[open]')].map(details => details.querySelector('summary')?.textContent));
+    const project = document.getElementById('current-project-summary'); if (project) project.innerHTML = `<h2>${escape(workspace.project || 'Untitled project')}</h2><p>${escape(workspace.mode)} · ${escape(workspace.stage)}</p><p>Review inputs, results and supported actions from Home.</p>`;
     const mask = workspace.actions.find(action => action.id === 'mask_stroke');
     const fields = workspace.fields.map(field => `<label class="workspace-field">${escape(field.label)}${field.readOnly ? `<span>${escape(field.value)}</span>` : field.options ? `<select data-field="${escape(field.id)}">${field.options.map(option => `<option value="${escape(option.id)}" ${option.id === field.value ? 'selected' : ''}>${escape(option.label)}</option>`).join('')}</select>` : typeof field.value === 'boolean' ? `<input type="checkbox" data-field="${escape(field.id)}" ${field.value ? 'checked' : ''}>` : `<input type="${typeof field.value === 'number' ? 'number' : 'text'}" data-field="${escape(field.id)}" value="${escape(field.value)}" min="${field.min ?? ''}" max="${field.max ?? ''}" step="${field.step ?? 'any'}">`}</label>`).join('');
     const actions = workspace.actions.filter(action => action.id !== 'mask_stroke' && !action.id.startsWith('select:') && !action.id.startsWith('include:'));

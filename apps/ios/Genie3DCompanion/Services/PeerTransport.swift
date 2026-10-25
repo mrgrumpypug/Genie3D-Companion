@@ -8,6 +8,7 @@ import WebKit
     private var ready = false
     private var startupError: String?
     private var httpsTasks: [String: Task<Void, Never>] = [:]
+    var onUpload: ((String, String, Double) -> Void)?
     var onNumber: ((String) -> Void)?
     private override init() {
         super.init()
@@ -23,6 +24,7 @@ import WebKit
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let value = message.body as? [String: Any] else { return }
+        if value["type"] as? String == "upload", let id = value["uploadId"] as? String { onUpload?(id, value["state"] as? String ?? "uploading", value["progress"] as? Double ?? 0); return }
         if value["type"] as? String == "ready" { ready = true }
         if value["type"] as? String == "sas", let number = value["number"] as? String { onNumber?(number) }
         if value["type"] as? String == "https_cancel", let id = value["id"] as? String { httpsTasks.removeValue(forKey: id)?.cancel() }
