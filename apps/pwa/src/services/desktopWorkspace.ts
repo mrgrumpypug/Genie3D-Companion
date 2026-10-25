@@ -3,10 +3,13 @@ import type { PairedDeviceRecord } from '../types';
 import type { WorkspaceCommand, WorkspaceSnapshot } from '../../../../packages/pairing-client/workspace';
 const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 export class DesktopWorkspace {
+  private capture = document.getElementById('workspace-capture');
   private snapshot?: WorkspaceSnapshot;
   private incoming?: WorkspaceSnapshot;
+  private maskErase = false;
   private draftDirty = false;
   private epoch = 0;
+  private downloading = false;
   private loading = false;
   private sending = false;
   private synchronized = false;
@@ -18,6 +21,7 @@ export class DesktopWorkspace {
       const target = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!target) return;
       if (target.dataset.refresh) { this.draftDirty = false; this.snapshot = this.incoming || this.snapshot; this.incoming = undefined; this.render(); void this.refresh(); }
+      if (target.dataset.download) void this.download();
       if (target.dataset.action) void this.send({ type: 'workspace_action', action: target.dataset.action });
       if (target.dataset.stage) void this.send({ type: 'workspace_edit', field: 'stage_received', value: target.dataset.stage });
       if (target.dataset.savePrompt) void this.send({ type: 'workspace_edit', field: 'prompt', value: this.element.querySelector<HTMLTextAreaElement>('textarea')?.value || '' });
@@ -25,6 +29,7 @@ export class DesktopWorkspace {
     this.element.addEventListener('input', event => { if ((event.target as HTMLElement).tagName === 'TEXTAREA') this.draftDirty = true; });
     this.element.addEventListener('change', event => {
       const input = event.target as HTMLInputElement;
+      if (input.id === 'mask-erase') this.maskErase = input.checked;
       if (input.dataset.field && this.snapshot) {
         const field = this.snapshot.fields.find(field => field.id === input.dataset.field);
         void this.send({ type: 'workspace_edit', field: input.dataset.field, value: typeof field?.value === 'boolean' ? input.checked : typeof field?.value === 'number' ? Number(input.value) : input.value });
@@ -32,7 +37,7 @@ export class DesktopWorkspace {
     });
   }
   async refresh() {
-    if (this.loading || this.sending) return;
+    if (this.loading || this.sending || this.downloading) return;
     const device = this.device();
     if (!device || !this.connected()) { this.synchronized = false; this.setMessage('Connection lost. Desktop work may still be running. Reconnect to synchronize.'); this.enableActions(false); return; }
     if (this.deviceId !== device.deviceId) { this.snapshot = undefined; this.incoming = undefined; this.deviceId = device.deviceId; }
@@ -58,14 +63,27 @@ export class DesktopWorkspace {
       const reply = await ApiService.workspace(device, { ...command, revision: workspace.revision, operationId: crypto.randomUUID(), selectedIds: workspace.inputs.filter(input => input.selected).map(input => input.id) });
       if (this.device()?.deviceId !== device.deviceId) return;
       if (reply.conflict) { this.incoming = reply.workspace; this.setMessage(reply.message || 'Workspace changed. Refresh and review; your edit has not been applied.'); }
-      else { this.draftDirty = false; this.snapshot = reply.workspace; this.incoming = undefined; this.render(); this.setMessage('Desktop acknowledged.'); }
+      else { this.draftDirty = false; this.snapshot = reply.workspace; this.incoming = undefined; this.render(); this.setMessage(reply.pending ? 'Desktop accepted; operation is running.' : 'Desktop acknowledged.'); }
     } catch (error) { this.synchronized = false; this.setMessage(`${String(error)} Refresh before trying another operation. An interrupted request may have reached desktop.`); }
     finally { this.sending = false; this.enableActions(this.synchronized); }
+  }
+  private async download() {
+    const device = this.device(), file = this.snapshot?.download;
+    if (!device || !file || this.downloading) return;
+    this.downloading = true; this.setMessage('Downloading current GLB…');
+    try {
+      const bytes = await ApiService.download(device, file, percent => this.setMessage(`Downloading GLB · ${Math.round(percent)}%`));
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'model/gltf-binary' }));
+      const link = document.createElement('a'); link.href = url; link.download = file.name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      this.setMessage('GLB verified. Your browser now handles saving the download.');
+    } catch (error) { this.setMessage(String(error)); }
+    finally { this.downloading = false; }
   }
   private enableActions(enabled: boolean) { this.element.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>('button[data-action],button[data-stage],button[data-save-prompt],input[data-field],select[data-field]').forEach(input => { input.disabled = !enabled || input.dataset.unavailable === 'true' || Boolean(this.snapshot?.busy); }); }
   private setMessage(message: string) { const status = this.element.querySelector('[role=status]'); if (status) status.textContent = message; else this.element.insertAdjacentHTML('beforeend', `<p role="status">${escape(message)}</p>`); }
   private render() {
     const workspace = this.snapshot; if (!workspace) return;
+    const openDetails = new Set([...this.element.querySelectorAll('details[open]')].map(details => details.querySelector('summary')?.textContent));
     const mask = workspace.actions.find(action => action.id === 'mask_stroke');
     const fields = workspace.fields.map(field => `<label class="workspace-field">${escape(field.label)}${field.readOnly ? `<span>${escape(field.value)}</span>` : field.options ? `<select data-field="${escape(field.id)}">${field.options.map(option => `<option value="${escape(option.id)}" ${option.id === field.value ? 'selected' : ''}>${escape(option.label)}</option>`).join('')}</select>` : typeof field.value === 'boolean' ? `<input type="checkbox" data-field="${escape(field.id)}" ${field.value ? 'checked' : ''}>` : `<input type="${typeof field.value === 'number' ? 'number' : 'text'}" data-field="${escape(field.id)}" value="${escape(field.value)}" min="${field.min ?? ''}" max="${field.max ?? ''}" step="${field.step ?? 'any'}">`}</label>`).join('');
     const actions = workspace.actions.filter(action => action.id !== 'mask_stroke' && !action.id.startsWith('select:') && !action.id.startsWith('include:'));
@@ -73,10 +91,12 @@ export class DesktopWorkspace {
     this.element.innerHTML = `<div class="card-title"><span>Desktop workspace</span><button class="btn-secondary" data-refresh="true">Refresh</button></div><h2>${escape(workspace.project || 'Untitled project')}</h2><p>${escape(workspace.mode)} · ${escape(workspace.stage)}</p>
       ${workspace.stage === 'Input' ? `<label>Prompt<textarea maxlength="4000" rows="3">${escape(workspace.prompt)}</textarea></label><button class="btn-secondary" data-save-prompt="true">Apply prompt</button>` : workspace.prompt ? `<p>${escape(workspace.prompt)}</p>` : ''}
       <div class="workspace-inputs">${workspace.inputs.map(input => `<article class="workspace-input">${input.previewData ? `<img src="${escape(input.previewData)}" alt="${escape(input.name)}" loading="lazy">` : ''}<div><strong>${escape(input.name)}</strong><p>${input.role === 'received' ? 'Received on desktop · not staged' : input.selected ? 'Staged / selected' : 'Not selected'}</p>${input.role === 'received' && workspace.stage === 'Input' ? `<button class="btn-secondary" data-stage="${escape(input.id)}">Stage in workspace</button>` : ''}${workspace.actions.filter(action => action.id === `select:${input.id}` || action.id === `include:${input.id}`).map(action => button(action)).join('')}</div></article>`).join('') || '<p>No inputs staged in desktop workspace.</p>'}</div>
-      ${mask?.enabled ? '<details><summary>Refine mask</summary><p>Draw on the preview to refine the desktop mask.</p><label><input id="mask-erase" type="checkbox"> Erase</label><canvas id="workspace-mask" width="480" height="480" aria-label="Mask brush preview"></canvas></details>' : ''}
-      ${fields ? `<details><summary>Settings</summary>${fields}</details>` : ''}
-      ${workspace.job ? `<section><h3>Job ${escape(workspace.job.id)}</h3><p>${escape(workspace.job.state)}${workspace.job.progress !== undefined ? ` · ${Math.round(workspace.job.progress * 100)}%` : ''}</p>${workspace.job.progress !== undefined ? `<progress max="1" value="${workspace.job.progress}"></progress>` : ''}</section>` : ''}
-      <p>${escape(workspace.notice)}</p>${actions[0] ? button(actions[0], true) : ''}${actions.length > 1 ? `<details><summary>More actions</summary>${actions.slice(1).map(action => button(action)).join('')}</details>` : ''}<p role="status" aria-live="polite">Synchronized with desktop.</p>`;
+      ${mask?.enabled ? `<details><summary>Refine mask</summary><p>Draw on the preview to refine the desktop mask.</p><label><input id="mask-erase" type="checkbox" ${this.maskErase ? 'checked' : ''}> Erase</label><canvas id="workspace-mask" width="480" height="480" aria-label="Mask brush preview"></canvas></details>` : ''}
+      <div id="workspace-capture-slot"></div>${fields ? `<details><summary>Settings</summary>${fields}</details>` : ''}
+      ${workspace.job ? `<section><h3>Job ${escape(workspace.job.id)}</h3><p>${escape(workspace.job.stage || '')}</p><p>${escape(workspace.job.error || '')}</p><p>${escape(workspace.job.state)}${workspace.job.progress !== undefined ? ` · ${Math.round(workspace.job.progress * 100)}%` : ''}</p>${workspace.job.progress !== undefined ? `<progress max="1" value="${workspace.job.progress}"></progress>` : ''}</section>` : ''}
+      ${workspace.download ? `<section><h3>Download to phone</h3><p>${escape(workspace.download.name)} · ${(workspace.download.size / 1048576).toFixed(1)} MiB</p><button class="btn-secondary" data-download="true">Save GLB to phone</button></section>` : ''}<p>${escape(workspace.notice)}</p>${actions[0] ? button(actions[0], true) : ''}${actions.length > 1 ? `<details><summary>More actions</summary>${actions.slice(1).map(action => button(action)).join('')}</details>` : ''}<p role="status" aria-live="polite">Synchronized with desktop.</p>`;
+    const slot = this.element.querySelector('#workspace-capture-slot'); if (slot && this.capture) slot.append(this.capture);
+    this.element.querySelectorAll('details').forEach(details => { if (openDetails.has(details.querySelector('summary')?.textContent)) details.open = true; });
     this.installMask(); this.enableActions(!this.sending && this.synchronized);
   }
   private installMask() {

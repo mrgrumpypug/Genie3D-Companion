@@ -78,7 +78,7 @@ class CompanionApp {
         </section>
 
         <section class="card" id="desktop-workspace"></section>
-        <section class="card scan-card">
+        <section class="card scan-card" id="workspace-capture">
           <div class="scan-symbol" aria-hidden="true">⌖</div>
           <h2>Add workspace input</h2>
           <p>Take photos or choose images from your library. They arrive in desktop intake. Stage received photos explicitly in the workspace above.</p>

@@ -1,4 +1,4 @@
-import { workspaceRequest } from '../../../../packages/pairing-client/workspaceClient';
+import { workspaceRequest, downloadWorkspaceFile } from '../../../../packages/pairing-client/workspaceClient';
 import type { WorkspaceCommand } from '../../../../packages/pairing-client/workspace';
 import { PairedDeviceRecord, ProjectInfo } from '../types';
 import { uploadRemote as legacyUpload, remoteCommand as legacyCommand, getDeviceRoute } from '../../../../packages/pairing-client/client';
@@ -17,6 +17,7 @@ const uploadRemote: typeof legacyUpload = async (device, ...args) => {
   return legacyUpload(device, ...args);
 };
 export class ApiService {
+  static async download(device: PairedDeviceRecord, file: import('../../../../packages/pairing-client/workspace').WorkspaceDownload, progress?: (percent: number) => void) { if (!device.remote) throw new Error('Secure pairing is required.'); return downloadWorkspaceFile(device.remote, file, progress); }
   static async workspace(device: PairedDeviceRecord, command: WorkspaceCommand = { type: 'workspace_get' }) {
     if (!device.remote) throw new Error('Pair using Companion 2.0 to synchronize the desktop workspace.');
     return workspaceRequest(device.remote, command);

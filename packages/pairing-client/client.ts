@@ -283,7 +283,7 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
       session = activeSessions.get(device.deviceId);
     }
     if (session?.dc && session.dc.readyState === 'open') {
-      if (directOnly && getDeviceRoute(device.deviceId) === 'relayed') throw new Error('Workspace requires a direct connection.');
+      if (directOnly && session.route !== 'direct_p2p') { session.route = await inspectRoute(session.pc); if (session.route !== 'direct_p2p') throw new Error('A verified direct peer route is required. Reconnect before sending workspace data.'); }
       try {
         const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
         signal?.throwIfAborted();

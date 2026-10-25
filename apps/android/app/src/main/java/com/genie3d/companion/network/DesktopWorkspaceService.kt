@@ -13,8 +13,9 @@ data class WorkspaceInput(val id: String, val name: String, val selected: Boolea
 data class WorkspaceOption(val id: String, val label: String)
 data class WorkspaceField(val id: String, val label: String, val value: JsonElement, val options: List<WorkspaceOption>?, val min: Double?, val max: Double?, val step: Double?, val readOnly: Boolean?)
 data class WorkspaceAction(val id: String, val label: String, val enabled: Boolean, val reason: String?)
-data class WorkspaceJob(val id: String, val state: String, val progress: Double?)
-data class WorkspaceDocument(val revision: String, val project: String, val mode: String, val stage: String, val prompt: String, val inputs: List<WorkspaceInput>, val fields: List<WorkspaceField>, val actions: List<WorkspaceAction>, val notice: String, val busy: Boolean, val job: WorkspaceJob?)
+data class WorkspaceJob(val id: String, val state: String, val progress: Double?, val stage: String?, val error: String?)
+data class WorkspaceDownload(val id: String, val name: String, val size: Int, val sha256: String)
+data class WorkspaceDocument(val revision: String, val project: String, val mode: String, val stage: String, val prompt: String, val inputs: List<WorkspaceInput>, val fields: List<WorkspaceField>, val actions: List<WorkspaceAction>, val notice: String, val busy: Boolean, val download: WorkspaceDownload?, val job: WorkspaceJob?)
 object DesktopWorkspaceService {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _workspace = MutableStateFlow<WorkspaceDocument?>(null)
@@ -54,7 +55,7 @@ object DesktopWorkspaceService {
                 val reply = RemotePairingClient.workspace(command)
                 if (NetworkService.shared.currentDesktop.value?.deviceId != device) return@launch
                 _workspace.value = Gson().fromJson(reply.getJSONObject("workspace").toString(), WorkspaceDocument::class.java)
-                message.value = if (reply.optBoolean("conflict")) reply.optString("message", "Desktop changed. Review before applying your edit again.") else "Desktop acknowledged."
+                message.value = if (reply.optBoolean("conflict")) reply.optString("message", "Desktop changed. Review before applying your edit again.") else if (reply.optBoolean("pending")) "Desktop accepted; operation is running." else "Desktop acknowledged."
             } catch (error: Exception) { synchronized.value = false; message.value = "${error.message} Refresh before trying again; the request may have reached desktop." }
             finally { pending.value = false }
         }

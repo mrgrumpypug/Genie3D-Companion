@@ -1,7 +1,7 @@
-import { workspaceRequest } from './workspaceClient';
+import { workspaceRequest, downloadWorkspaceFile } from './workspaceClient';
 import type { WorkspaceCommand } from './workspace';
 // Bundled into the existing native apps. No hosted JavaScript or separate VPN app.
-import { requestPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64 } from './client';
+import { toBase64, requestPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64 } from './client';
 import { PEER_SERVICE } from './peerDiscovery';
 import type { RemoteDevice } from './client';
 import type { KnownDirectComputer } from './directProtocol';
@@ -28,7 +28,7 @@ host.genieNativeHttps = (url, pin, body, signal) => new Promise((resolve, reject
   if (signal?.aborted) { cancel(); return; }
   emit({ type: 'https', id, url, pin, body });
 });
-async function execute(input: string | { action: string; record?: RemoteDevice; known?: KnownDirectComputer; code?: string; command?: Record<string, unknown>; bytes?: string; name?: string }): Promise<unknown> {
+async function execute(input: string | { action: string; record?: RemoteDevice; known?: KnownDirectComputer; code?: string; command?: Record<string, unknown>; bytes?: string; name?: string; download?: import('./workspace').WorkspaceDownload }): Promise<unknown> {
   const request = typeof input === 'string' ? JSON.parse(input) : input;
   if (request.action === 'pair') {
     const known = request.known || remembered || (active ? { service: active.service, desktopPublicKey: active.desktopPublicKey, tlsPin: active.tlsPin } : undefined);
@@ -48,6 +48,7 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
   if (active.service.startsWith('direct:https://')) {
     remembered = { service: active.service, desktopPublicKey: active.desktopPublicKey, ...(active.tlsPin ? { tlsPin: active.tlsPin } : {}) };
   }
+  if (request.action === 'download' && request.download) return { bytes: toBase64(await downloadWorkspaceFile(active!, request.download)), name: request.download.name };
   if (request.action === 'workspace') return workspaceRequest(active!, (request.command || { type: 'workspace_get' }) as unknown as WorkspaceCommand);
   if (request.action === 'command') return remoteCommand(active!, request.command || {});
   if (request.action === 'upload') {

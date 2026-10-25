@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 @MainActor public struct HomeView: View {
     @ObservedObject var networkService = NetworkService.shared
@@ -8,6 +9,9 @@ import PhotosUI
     @State private var prompt = ""
     @State private var promptRevision = ""
     @State private var promptDirty = false
+    @State private var downloadFile: WorkspaceFile?
+    @State private var downloadName = "model.glb"
+    @State private var savingDownload = false
     @State private var settings: WorkspaceDocument?
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importError = ""
@@ -82,7 +86,16 @@ import PhotosUI
                         Section("Generation") {
                             Text("Job \(job.id)").font(.caption)
                             Text(job.state)
+                            if let stage = job.stage { Text(stage).font(.footnote) }
+                            if let error = job.error { Text(error).foregroundStyle(.red) }
                             if let progress = job.progress { ProgressView(value: progress); Text("\(Int(progress * 100))%") }
+                        }
+                    }
+                    if let file = workspace.download {
+                        Section("Download to phone") {
+                            Text("\(file.name) · \(String(format: "%.1f", Double(file.size) / 1048576)) MiB")
+                            Button("Save GLB to phone") { Task { do { downloadFile = WorkspaceFile(data: try await model.download(file)); downloadName = file.name; savingDownload = true } catch { model.message = error.localizedDescription } } }.disabled(model.downloading || !canEdit)
+                            if model.downloading { ProgressView("Downloading GLB…") }
                         }
                     }
                     Section(workspace.stage == "Result" ? "Result actions" : "Next step") {
@@ -95,6 +108,10 @@ import PhotosUI
             .navigationTitle("Genie3D")
             .task { while !Task.isCancelled { await model.refresh(); try? await Task.sleep(nanoseconds: 2_500_000_000) } }
             .onChange(of: model.workspace?.revision) { _, _ in if !promptDirty { prompt = model.workspace?.prompt ?? ""; promptRevision = model.workspace?.revision ?? "" } }
+            .fileExporter(isPresented: $savingDownload, document: downloadFile, contentType: UTType(filenameExtension: "glb") ?? .data, defaultFilename: downloadName) { result in
+                switch result { case .success: model.message = "GLB saved to your chosen phone location."; case .failure(let error): model.message = error.localizedDescription }
+                downloadFile = nil
+            }
             .sheet(item: $settings) { workspace in
                 NavigationStack {
                     Form { ForEach(workspace.fields) { field in WorkspaceSettingRow(field: field, enabled: canEdit) { value in send(["type": "workspace_edit", "field": field.id, "value": value, "revision": workspace.revision]); settings = nil } } }
@@ -142,4 +159,12 @@ private struct WorkspaceSettingRow: View {
             }
         }.disabled(!enabled)
     }
+}
+
+private struct WorkspaceFile: FileDocument {
+    static var readableContentTypes: [UTType] { [.data] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }

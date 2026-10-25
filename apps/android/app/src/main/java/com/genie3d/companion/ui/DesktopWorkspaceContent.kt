@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import com.genie3d.companion.network.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -38,6 +40,20 @@ import java.io.File
     var erase by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf("") }
     val context = LocalContext.current
+    val downloadScope = rememberCoroutineScope()
+    var downloadedBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadMessage by remember { mutableStateOf("") }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("model/gltf-binary")) { uri ->
+        val bytes = downloadedBytes
+        if (uri == null || bytes == null) { downloadedBytes = null; downloadMessage = "Save cancelled." }
+        else downloadScope.launch {
+            try { withContext(Dispatchers.IO) { (context.contentResolver.openOutputStream(uri) ?: error("Phone location cannot be written.")).use { it.write(bytes) } }; downloadMessage = "GLB saved to your chosen phone location." }
+            catch (error: Exception) { downloadMessage = error.message ?: "Could not save GLB." }
+            finally { downloadedBytes = null }
+        }
+    }
+
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         importError = ""
         for (uri in uris.take(20)) {
@@ -100,7 +116,23 @@ import java.io.File
                 current.job?.let { job ->
                     Text("Job ${job.id}", style = MaterialTheme.typography.bodySmall)
                     Text(job.state)
+                    job.stage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    job.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     job.progress?.let { progress -> LinearProgressIndicator(progress = progress.toFloat(), modifier = Modifier.fillMaxWidth()); Text("${(progress * 100).toInt()}%") }
+                }
+                current.download?.let { file ->
+                    Text("Download to phone", style = MaterialTheme.typography.titleMedium)
+                    Text("${file.name} · ${String.format("%.1f", file.size / 1048576.0)} MiB")
+                    OutlinedButton(enabled = canEdit && !downloading && downloadedBytes == null, onClick = {
+                        downloading = true
+                        downloadScope.launch {
+                            try { downloadedBytes = RemotePairingClient.download(file); saveFile.launch(file.name) }
+                            catch (error: Exception) { downloadMessage = error.message ?: "Download failed." }
+                            finally { downloading = false }
+                        }
+                    }) { Text("Save GLB to phone") }
+                    if (downloading) CircularProgressIndicator()
+                    if (downloadMessage.isNotEmpty()) Text(downloadMessage)
                 }
                 if (current.notice.isNotEmpty()) Text(current.notice)
                 current.actions.filter { it.id != "mask_stroke" && !it.id.startsWith("select:") && !it.id.startsWith("include:") }.forEach { WorkspaceActionButton(it, canEdit) }

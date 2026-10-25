@@ -114,6 +114,13 @@ public enum RemotePairingClient {
         guard let record = peerRecord() else { throw error("Pair this phone again.") }
         return try await PeerTransport.shared.execute(["action": "command", "record": record, "command": value])
     }
+    static func download(_ file: WorkspaceDownload) async throws -> Data {
+        guard let record = peerRecord() else { throw error("Secure Companion pairing is required.") }
+        let metadata = try JSONSerialization.jsonObject(with: JSONEncoder().encode(file))
+        let reply = try await PeerTransport.shared.execute(["action": "download", "record": record, "download": metadata])
+        guard let text = reply["bytes"] as? String, let data = Data(base64Encoded: text), data.count == file.size else { throw error("The downloaded GLB is incomplete.") }
+        return data
+    }
     static func workspace(_ value: [String: Any]) async throws -> [String: Any] {
         guard let record = peerRecord() else { throw error("Pair with Companion 2.0 to synchronize the workspace.") }
         return try await PeerTransport.shared.execute(["action": "workspace", "record": record, "command": value])

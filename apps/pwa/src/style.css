@@ -403,3 +403,6 @@ button:disabled { opacity: .5; cursor: default; }
 #workspace-mask { width: 100%; height: auto; touch-action: none; background: repeating-conic-gradient(#333 0% 25%, #555 0% 50%) 50% / 16px 16px; }
 #home-queue-list { display: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
+
+#desktop-workspace #workspace-capture { border: 0; padding: 0; margin: 12px 0; text-align: left; }
+#desktop-workspace #workspace-capture .scan-symbol, #desktop-workspace #workspace-capture h2, #desktop-workspace #workspace-capture > p { display: none; }

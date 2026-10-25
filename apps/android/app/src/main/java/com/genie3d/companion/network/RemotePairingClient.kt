@@ -159,6 +159,14 @@ object RemotePairingClient {
             error("Pairing code expired.")
         } catch (failure: Exception) { store.deleteEntry(alias); throw failure }
     }
+    suspend fun download(file: WorkspaceDownload): ByteArray {
+        val record = load() ?: error("Secure Companion pairing is required.")
+        check(record.has("peerRecord")) { "Secure Companion pairing is required." }
+        val reply = PeerTransport.execute(context, JSONObject().put("action", "download").put("record", record.getJSONObject("peerRecord")).put("download", JSONObject().put("id", file.id).put("name", file.name).put("size", file.size).put("sha256", file.sha256)))
+        val bytes = un64(reply.getString("bytes"))
+        check(bytes.size == file.size) { "The downloaded GLB is incomplete." }
+        return bytes
+    }
     suspend fun workspace(value: JSONObject): JSONObject {
         val record = load() ?: error("Pair with Companion 2.0 to synchronize the workspace.")
         check(record.has("peerRecord")) { "Pair with Companion 2.0 to synchronize the workspace." }
