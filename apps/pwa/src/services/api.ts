@@ -1,3 +1,5 @@
+import { workspaceRequest } from '../../../../packages/pairing-client/workspaceClient';
+import type { WorkspaceCommand } from '../../../../packages/pairing-client/workspace';
 import { PairedDeviceRecord, ProjectInfo } from '../types';
 import { uploadRemote as legacyUpload, remoteCommand as legacyCommand, getDeviceRoute } from '../../../../packages/pairing-client/client';
 import { PEER_SERVICE } from '../../../../packages/pairing-client/peerDiscovery';
@@ -15,6 +17,10 @@ const uploadRemote: typeof legacyUpload = async (device, ...args) => {
   return legacyUpload(device, ...args);
 };
 export class ApiService {
+  static async workspace(device: PairedDeviceRecord, command: WorkspaceCommand = { type: 'workspace_get' }) {
+    if (!device.remote) throw new Error('Pair using Companion 2.0 to synchronize the desktop workspace.');
+    return workspaceRequest(device.remote, command);
+  }
   static async calculateSha256(file: File): Promise<string> {
     const buffer = await file.arrayBuffer();
     const digestBuffer = await crypto.subtle.digest('SHA-256', buffer);
@@ -89,7 +95,7 @@ export class ApiService {
     options: UploadOptions = {},
   ): Promise<{ photoId: string; status: string }> {
     if (device.remote) {
-      const receipt = await uploadRemote(device.remote, file, onProgress, options);
+      const receipt = await uploadRemote(device.remote, file, onProgress, { ...options, directOnly: true });
       return { photoId: receipt.transfer, status: 'stored' };
     }
     const url = `${device.desktopEndpoint}/api/v1/capture-sessions/${sessionId}/images`;

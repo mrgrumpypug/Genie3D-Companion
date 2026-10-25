@@ -1,3 +1,4 @@
+import { DesktopWorkspace } from './services/desktopWorkspace';
 import tokens from '../../../packages/design-tokens/tokens.json';
 import { StorageService } from './services/storage';
 import { ConnectionStateMachine } from './services/stateMachine';
@@ -18,8 +19,7 @@ class CompanionApp {
   private selectedProjectId: string | null = null;
   private isProcessingQueue = false;
   private transferControls = new Map<string, TransferControl>();
-  private activeJobId: string | null = null;
-  private jobPollingTimer: number | null = null;
+  private workspace?: DesktopWorkspace;
 
   constructor() {
     const savedDevice = StorageService.getPairedDevice();
@@ -30,6 +30,8 @@ class CompanionApp {
     for (const [key, value] of Object.entries(tokens.colors.text)) css.setProperty(`--text-${key}`, value);
     css.setProperty('--font-main', tokens.typography.fontFamily);
     this.initUI();
+    const workspace = document.getElementById('desktop-workspace');
+    if (workspace) this.workspace = new DesktopWorkspace(workspace, () => this.stateMachine.getDevice(), () => ['connected_local', 'connected_remote'].includes(this.stateMachine.getStatus()));
     this.setupListeners();
     const fields = new URLSearchParams(location.hash.slice(1));
     const code = fields.has('address') ? location.href : fields.get('code');
@@ -75,10 +77,11 @@ class CompanionApp {
           </details>
         </section>
 
+        <section class="card" id="desktop-workspace"></section>
         <section class="card scan-card">
           <div class="scan-symbol" aria-hidden="true">⌖</div>
-          <h2>Send Photos to Genie3D</h2>
-          <p>Take photos or choose images from your library. They are sent directly to your computer and verified automatically.</p>
+          <h2>Add workspace input</h2>
+          <p>Take photos or choose images from your library. They arrive in desktop intake. Stage received photos explicitly in the workspace above.</p>
           <input type="file" id="home-camera-input" accept="image/*" capture="environment" style="display: none;" />
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; margin-top: 10px;">
             <button class="btn-primary" id="btn-home-camera" style="padding: 14px 10px; font-size: 1rem; font-weight: 700;">📷 Take Photo</button>
@@ -87,7 +90,7 @@ class CompanionApp {
           <button class="btn-secondary" id="btn-open-capture" style="margin-top: 10px; width: 100%;">Open Live Camera Viewfinder</button>
         </section>
 
-        <section class="card" id="home-generation-section" style="display: none;">
+        <section class="card" hidden id="home-generation-section" style="display: none;">
           <div class="card-title">
             <span>Remote 3D Model Generation</span>
           </div>
@@ -159,7 +162,7 @@ class CompanionApp {
           </div>
         </section>
 
-        <section class="card" id="generation-section" style="display: none;">
+        <section class="card" hidden id="generation-section" style="display: none;">
           <div class="card-title">
             <span>Remote 3D Reconstruction</span>
           </div>
@@ -267,7 +270,7 @@ class CompanionApp {
     document.getElementById('btn-reconnect')?.addEventListener('click', () => this.stateMachine.connect());
     document.getElementById('btn-forget')?.addEventListener('click', () => { StorageService.clearPairedDevice(); location.reload(); });
     document.getElementById('btn-retry-failed')?.addEventListener('click', () => { for (const item of this.queue) if (item.status === 'failed') { item.status = 'pending'; item.errorMessage = undefined; } this.renderQueue(); void this.processQueue(); });
-    document.getElementById('btn-new-batch')?.addEventListener('click', () => { if (this.isProcessingQueue || this.jobPollingTimer || (document.getElementById('btn-start-generation') as HTMLButtonElement)?.disabled) return; for (const item of this.queue) URL.revokeObjectURL(item.previewUrl); this.queue = []; this.renderQueue(); });
+    document.getElementById('btn-new-batch')?.addEventListener('click', () => { if (this.isProcessingQueue || (document.getElementById('btn-start-generation') as HTMLButtonElement)?.disabled) return; for (const item of this.queue) URL.revokeObjectURL(item.previewUrl); this.queue = []; this.renderQueue(); });
     let facing: 'environment' | 'user' = 'environment';
     document.getElementById('btn-camera-toggle')?.addEventListener('click', () => { facing = facing === 'environment' ? 'user' : 'environment'; void this.startCamera(facing); });
     const btnShutter = document.getElementById('btn-shutter');
@@ -317,6 +320,7 @@ class CompanionApp {
       const details = document.getElementById('connection-details');
       if (!dot || !text || !details) return;
 
+      void this.workspace?.refresh();
       dot.className = 'status-dot';
       const dev = this.stateMachine.getDevice();
       const checkDetails = document.getElementById('connection-check-details');
@@ -646,73 +650,8 @@ class CompanionApp {
     }
   }
 
-  private async triggerRemoteGeneration(): Promise<void> {
-    const device = this.stateMachine.getDevice();
-    if (!device) return;
-    const btn = document.getElementById('btn-start-generation') as HTMLButtonElement | null;
-    const homeBtn = document.getElementById('btn-home-start-generation') as HTMLButtonElement | null;
-    const statusBox = document.getElementById('generation-status');
-    const homeStatusBox = document.getElementById('home-generation-status');
-    const stepLabel = document.getElementById('generation-step');
-    const homeStepLabel = document.getElementById('home-generation-step');
-    const bar = document.getElementById('generation-bar');
-    const homeBar = document.getElementById('home-generation-bar');
+  private async triggerRemoteGeneration(): Promise<void> { this.showTab('home'); await this.workspace?.refresh(); }
 
-    const setDisabled = (disabled: boolean) => {
-      if (btn) btn.disabled = disabled;
-      if (homeBtn) homeBtn.disabled = disabled;
-    };
-    const setStep = (text: string) => {
-      if (stepLabel) stepLabel.textContent = text;
-      if (homeStepLabel) homeStepLabel.textContent = text;
-    };
-    const setProgress = (pct: number) => {
-      const width = `${Math.min(100, Math.round(pct))}%`;
-      if (bar) bar.style.width = width;
-      if (homeBar) homeBar.style.width = width;
-    };
-
-    setDisabled(true);
-    if (statusBox) statusBox.style.display = 'block';
-    if (homeStatusBox) homeStatusBox.style.display = 'block';
-    setStep('Submitting 3D generation job to desktop...');
-
-    try {
-      const result = await ApiService.startRemoteGeneration(device, this.queue.filter(item => item.status === 'uploaded_and_verified' && item.transferId).map(item => item.transferId!));
-      if (typeof result.jobId !== 'string') throw new Error('Desktop did not confirm a generation job.');
-      this.activeJobId = result.jobId;
-      setStep('Desktop generation submitted. Waiting for progress…');
-      setProgress(0);
-
-      if (this.jobPollingTimer) clearInterval(this.jobPollingTimer);
-      this.jobPollingTimer = null;
-      let polling = false;
-      this.jobPollingTimer = window.setInterval(async () => {
-        if (polling) return;
-        polling = true;
-        try {
-          const job = await ApiService.fetchJobStatus(device, this.activeJobId || undefined);
-          setStep(`Progress: ${job.stepName || 'Generating mesh'} (${Math.round(job.progressPercent ?? 0)}%)`);
-          setProgress(job.progressPercent ?? 0);
-          if (['failed', 'unknown'].includes(job.state)) throw new Error(job.error || 'Desktop progress unavailable.');
-          if (job.state === 'completed') {
-            if (this.jobPollingTimer) clearInterval(this.jobPollingTimer);
-            this.jobPollingTimer = null;
-            setStep('Generation completed on desktop! Open the result there.');
-            setDisabled(false);
-          }
-        } catch (error) {
-          setStep('Status unavailable or job failed: ' + String(error) + ' Check the desktop before starting another job.');
-          if (this.jobPollingTimer) clearInterval(this.jobPollingTimer);
-          this.jobPollingTimer = null;
-          setDisabled(false);
-        } finally { polling = false; }
-      }, 3000);
-    } catch (err) {
-      setStep('Generation request failed: ' + String(err));
-      setDisabled(false);
-    }
-  }
 }
 
 window.addEventListener('DOMContentLoaded', () => {

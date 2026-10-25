@@ -30,14 +30,7 @@ public struct TransfersView: View {
                     }
                 } else {
                     List {
-                        if networkService.currentDesktop?.remote == true {
-                            Section("Desktop Generation") {
-                                Button("Generate 3D Model on Desktop") { networkService.startRemoteGeneration() }
-                                    .disabled(networkService.generationRunning || !networkService.connectionState.isConnected || !networkService.uploadQueue.contains { $0.status == .uploadedAndVerified })
-                                if !networkService.generationMessage.isEmpty { Text(networkService.generationMessage).font(.footnote) }
-                                if networkService.generationRunning { ProgressView(value: networkService.generationProgress) }
-                            }.listRowBackground(Color(red: 17/255, green: 24/255, blue: 46/255))
-                        }
+                        Section("Workspace") { Text("Review staged inputs and start generation from Home. Received photos are not automatically selected.").font(.footnote) }
                         ForEach(networkService.uploadQueue) { item in
                             HStack(spacing: 12) {
                                 Image(systemName: "photo")

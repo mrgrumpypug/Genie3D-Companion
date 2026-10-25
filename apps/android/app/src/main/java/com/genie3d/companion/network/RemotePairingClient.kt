@@ -159,6 +159,11 @@ object RemotePairingClient {
             error("Pairing code expired.")
         } catch (failure: Exception) { store.deleteEntry(alias); throw failure }
     }
+    suspend fun workspace(value: JSONObject): JSONObject {
+        val record = load() ?: error("Pair with Companion 2.0 to synchronize the workspace.")
+        check(record.has("peerRecord")) { "Pair with Companion 2.0 to synchronize the workspace." }
+        return PeerTransport.execute(context, JSONObject().put("action", "workspace").put("record", record.getJSONObject("peerRecord")).put("command", value))
+    }
     suspend fun heartbeat(): Boolean = try {
         val r = load()
         r != null && command(r, JSONObject().put("type", "ping")).optBoolean("connected")

@@ -114,6 +114,10 @@ public enum RemotePairingClient {
         guard let record = peerRecord() else { throw error("Pair this phone again.") }
         return try await PeerTransport.shared.execute(["action": "command", "record": record, "command": value])
     }
+    static func workspace(_ value: [String: Any]) async throws -> [String: Any] {
+        guard let record = peerRecord() else { throw error("Pair with Companion 2.0 to synchronize the workspace.") }
+        return try await PeerTransport.shared.execute(["action": "workspace", "record": record, "command": value])
+    }
     static func heartbeat() async -> Bool {
         if peerRecord() != nil { let reply = try? await peerCommand(["type": "ping"]); return reply?["connected"] as? Bool == true }
         guard let record = load(), let reply = try? await command(record, ["type": "ping"]) else { return false }

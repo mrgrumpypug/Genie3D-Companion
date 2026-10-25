@@ -1,5 +1,7 @@
 package com.genie3d.companion.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -114,7 +116,7 @@ fun GenieCompanionApp(onStartCapture: () -> Unit) {
                     generationMessage = generationMessage,
                     generationProgress = generationProgress,
                     generationRunning = generationRunning,
-                    onStartGeneration = { networkService.startRemoteGeneration() },
+                    onStartGeneration = { selectedTab = 0 },
                     onNewBatch = { networkService.beginNewBatch() },
                     onRetryFailed = { networkService.retryFailedTransfers() }
                 )
@@ -143,6 +145,7 @@ fun HomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -186,35 +189,7 @@ fun HomeScreen(
             }
         }
 
-        // Primary Scan CTA Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = BgSecondary),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Icon(Icons.Default.CameraAlt, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(54.dp))
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Genie Scan 2.0", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("Automatic orbit photography with ARCore motion tracking", fontSize = 12.sp, color = Color.Gray)
-                }
-                Button(
-                    onClick = onNavigateToCapture,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
-                ) {
-                    Text("Start Guided Orbit Scan", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        DesktopWorkspaceContent(onCapture = onNavigateToCapture)
 
         // Quick Queue Card
         Card(
@@ -393,7 +368,7 @@ fun TransfersScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Generate 3D Model on Desktop")
+                        Text("Review staged inputs on Home")
                     }
                     if (generationMessage.isNotEmpty()) {
                         Text(generationMessage, fontSize = 12.sp, color = Color.White)

@@ -393,3 +393,13 @@ nav { background: var(--bg-secondary); padding-bottom: max(8px, env(safe-area-in
 .status-badge { font-size: 11px; padding: 6px 8px; }
 #camera-feedback { padding: 12px; }
 button:disabled { opacity: .5; cursor: default; }
+/* Workspace uses the existing cards, buttons and tokens. */
+.workspace-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; }
+#desktop-workspace textarea, .workspace-field select, .workspace-field input:not([type=checkbox]) { background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; font: inherit; min-height: 44px; max-width: 100%; }
+#desktop-workspace textarea { display: block; width: 100%; box-sizing: border-box; }
+#desktop-workspace button, #desktop-workspace summary { min-height: 44px; margin: 4px 0; }
+.workspace-input { display: flex; align-items: center; gap: 12px; margin: 12px 0; overflow-wrap: anywhere; }
+.workspace-input img { width: 80px; height: 80px; object-fit: contain; border-radius: 8px; background: var(--bg-primary); }
+#workspace-mask { width: 100%; height: auto; touch-action: none; background: repeating-conic-gradient(#333 0% 25%, #555 0% 50%) 50% / 16px 16px; }
+#home-queue-list { display: none; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }

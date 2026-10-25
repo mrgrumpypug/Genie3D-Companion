@@ -1,3 +1,5 @@
+import { workspaceRequest } from './workspaceClient';
+import type { WorkspaceCommand } from './workspace';
 // Bundled into the existing native apps. No hosted JavaScript or separate VPN app.
 import { requestPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64 } from './client';
 import { PEER_SERVICE } from './peerDiscovery';
@@ -46,10 +48,14 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
   if (active.service.startsWith('direct:https://')) {
     remembered = { service: active.service, desktopPublicKey: active.desktopPublicKey, ...(active.tlsPin ? { tlsPin: active.tlsPin } : {}) };
   }
+  if (request.action === 'workspace') return workspaceRequest(active!, (request.command || { type: 'workspace_get' }) as unknown as WorkspaceCommand);
   if (request.action === 'command') return remoteCommand(active!, request.command || {});
   if (request.action === 'upload') {
     if (typeof request.bytes !== 'string' || request.bytes.length > 44739244) throw new Error('Photo exceeds 32 MiB.');
-    return uploadRemote(active!, new File([fromBase64(request.bytes)], request.name || 'photo.jpg', { type: 'image/jpeg' }));
+    const bytes = fromBase64(request.bytes);
+    const mime = bytes[0] === 0x89 && bytes[1] === 0x50 ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'image/jpeg' : bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45 ? 'image/webp' : '';
+    if (!mime) throw new Error('Use PNG, JPEG or WebP images.');
+    return uploadRemote(active!, new File([bytes], request.name || 'photo.jpg', { type: mime }), undefined, { directOnly: true });
   }
   throw new Error('Unknown peer operation.');
 }

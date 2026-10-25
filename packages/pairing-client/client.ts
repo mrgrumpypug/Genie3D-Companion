@@ -14,6 +14,7 @@ export type ConnectionRoute = 'direct_https' | 'direct_lan' | 'direct_p2p' | 're
 export const MAX_IMAGE = 32 * 1024 * 1024;
 export const CHUNK_SIZE = 16 * 1024;
 export interface UploadOptions {
+  directOnly?: boolean;
   signal?: AbortSignal;
   waitUntilReady?: () => Promise<void>;
   onCommit?: () => void;
@@ -271,6 +272,7 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
     throw new Error('Relay discovery is disabled. Pair directly with the computer again.');
   }
   if (device.service.startsWith(DIRECT_PREFIX)) return directCommand(device, command, signal);
+  const directOnly = String(command.type).startsWith('workspace_') || command.directOnly === true;
   const id = crypto.randomUUID().replaceAll('-', '');
 
   // Fast path: WebRTC DataChannel
@@ -281,6 +283,7 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
       session = activeSessions.get(device.deviceId);
     }
     if (session?.dc && session.dc.readyState === 'open') {
+      if (directOnly && getDeviceRoute(device.deviceId) === 'relayed') throw new Error('Workspace requires a direct connection.');
       try {
         const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
         signal?.throwIfAborted();
@@ -300,12 +303,14 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
         if (signal?.aborted) throw error;
         // An application rejection is final. Never retry generation on another transport:
         // a missing response can mean the desktop already started the job.
+        if (directOnly) throw error;
         if (error instanceof RemoteCommandError || command.type === 'start_generation') throw error;
         closePeerSession(device.deviceId);
       }
     }
   }
 
+  if (directOnly) throw new Error('Direct peer connection unavailable. Keep Genie3D open and reconnect; workspace data is not sent through discovery relays.');
   if (device.service === PEER_SERVICE) {
     return peerRpcCommand(device, id, command, signal);
   }
@@ -377,7 +382,7 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
   if (typeof RTCPeerConnection !== 'undefined') {
     await abortable(connectDataChannel(device).catch(() => null), signal);
   }
-  const begin = () => remoteCommand(device, { type: 'begin', transfer, name: file.name, mime: file.type, size: bytes.length, digest }, false, signal);
+  const begin = () => remoteCommand(device, { type: 'begin', directOnly: options.directOnly === true, transfer, name: file.name, mime: file.type, size: bytes.length, digest }, false, signal);
   let begun = false, committing = false;
   try {
   begun = true; // A lost begin response may still have allocated a receiver buffer.
@@ -391,21 +396,21 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
     // Long pauses/suspension outlive the receiver's idle lease. Restart uncommitted data safely.
     if (Date.now() - lastActivity > 150000) { await begin(); offset = 0; progress?.(0); }
     if (offset >= bytes.length) break;
-    await remoteCommand(device, { type: 'chunk', transfer, offset, bytes: toBase64(bytes.subarray(offset, offset + chunkSize)) }, false, signal);
+    await remoteCommand(device, { type: 'chunk', directOnly: options.directOnly === true, transfer, offset, bytes: toBase64(bytes.subarray(offset, offset + chunkSize)) }, false, signal);
     progress?.(Math.round(Math.min(offset + chunkSize, bytes.length) / bytes.length * 95));
     offset += chunkSize; lastActivity = Date.now();
   }
   signal?.throwIfAborted();
   options.onCommit?.(); committing = true;
   // Receipt commits intake. Cancellation cannot retract a photo once finish was sent.
-  const receipt = await remoteCommand(device, { type: 'finish', transfer });
+  const receipt = await remoteCommand(device, { type: 'finish', directOnly: options.directOnly === true, transfer });
   if (!receipt?.stored || receipt.transfer !== transfer) throw new Error('Desktop did not confirm this photo.');
   progress?.(100);
   return { transfer };
   } catch (error) {
     if (begun && !committing) {
       const open = activeSessions.get(device.deviceId)?.dc?.readyState === 'open';
-      await remoteCommand(device, { type: 'cancel_transfer', transfer }, !open, AbortSignal.timeout(2000)).catch(() => {});
+      await remoteCommand(device, { type: 'cancel_transfer', directOnly: options.directOnly === true, transfer }, !open, AbortSignal.timeout(2000)).catch(() => {});
     }
     throw error;
   }
