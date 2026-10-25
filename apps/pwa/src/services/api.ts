@@ -32,7 +32,7 @@ export class ApiService {
   static async verifyHeartbeat(device: PairedDeviceRecord, onFailure?: (message: string) => void): Promise<boolean> {
     try {
       if (device.remote) {
-        const res = await remoteCommand(device.remote, { type: 'ping' });
+        const res = await remoteCommand(device.remote, { type: 'ping', directOnly: true });
         if (res?.connected === true) return true;
         onFailure?.('The computer answered but did not verify the secure session.');
         return false;

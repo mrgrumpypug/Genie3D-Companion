@@ -12,6 +12,7 @@ const host = globalThis as typeof globalThis & {
   geniePeer?: unknown;
   genieNativeHttps?: (url: string, pin: string, body: unknown, signal?: AbortSignal) => Promise<unknown>;
 };
+const committingUploads = new Map<string, number>();
 const uploads = new Map<string, { control: TransferControl; committing: boolean }>();
 let active: RemoteDevice | null = null;
 let remembered: KnownDirectComputer | undefined;
@@ -54,7 +55,9 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
     const id = request.uploadId;
     if (!id || !/^[a-zA-Z0-9-]{1,80}$/.test(id) || !['pause', 'resume', 'cancel'].includes(request.control || '')) throw new Error('Invalid transfer control.');
     const key = `${active!.deviceId}:${id}`;
+    for (const [old, expiry] of committingUploads) if (expiry < Date.now()) committingUploads.delete(old);
     let entry = uploads.get(key);
+    if (!entry && committingUploads.has(key)) return { applied: false };
     if (!entry) { if (uploads.size >= 32) throw new Error('Transfer controls are busy.'); entry = { control: new TransferControl(), committing: false }; uploads.set(key, entry); }
     if (entry.committing) return { applied: false };
     if (request.control === 'pause') entry.control.pause();
@@ -76,7 +79,7 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
     try {
       return await uploadRemote(active!, new File([bytes], request.name || 'photo.jpg', { type: mime }), progress => emit({ type: 'upload', uploadId: id, state: 'uploading', progress }), {
         directOnly: true, signal: entry.control.signal, waitUntilReady: () => entry.control.waitUntilReady(),
-        onCommit: () => { entry.committing = true; emit({ type: 'upload', uploadId: id, state: 'importing', progress: 100 }); },
+        onCommit: () => { entry.committing = true; committingUploads.set(key, Date.now() + 300000); if (committingUploads.size > 256) committingUploads.delete(committingUploads.keys().next().value!); emit({ type: 'upload', uploadId: id, state: 'importing', progress: 100 }); },
       });
     } finally { uploads.delete(key); }
   }

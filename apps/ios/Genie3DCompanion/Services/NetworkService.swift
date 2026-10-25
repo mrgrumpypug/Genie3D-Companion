@@ -166,7 +166,7 @@ public final class NetworkService: ObservableObject {
     // MARK: - Queue & Upload
 
     @MainActor public func beginNewBatch() {
-        guard !generationRunning, !uploadQueue.contains(where: { $0.status == .uploading }) else { return }
+        guard remoteUploadID == nil, !generationRunning, !uploadQueue.contains(where: { $0.status == .uploading }) else { return }
         uploadQueue.removeAll(); verifiedTransfers.removeAll()
         generationMessage = ""; generationProgress = 0
     }

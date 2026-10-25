@@ -174,7 +174,7 @@ object RemotePairingClient {
     }
     suspend fun heartbeat(): Boolean = try {
         val r = load()
-        r != null && command(r, JSONObject().put("type", "ping")).optBoolean("connected")
+        r != null && command(r, JSONObject().put("type", "ping").put("directOnly", true)).optBoolean("connected")
     } catch (_: Exception) { false }
     private suspend fun command(record: JSONObject, value: JSONObject): JSONObject {
         if (record.has("peerRecord")) return PeerTransport.execute(context, JSONObject().put("action", "command").put("record", record.getJSONObject("peerRecord")).put("command", value))

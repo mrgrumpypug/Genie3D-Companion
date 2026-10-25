@@ -153,7 +153,7 @@ private struct WorkspaceSettingRow: View {
                 Picker(field.label, selection: Binding(get: { field.value.display }, set: { changed($0) })) { ForEach(options) { Text($0.label).tag($0.id) } }
             } else if case .bool(let value) = field.value { Toggle(field.label, isOn: Binding(get: { value }, set: { changed($0) })) }
             else {
-                TextField(field.label, text: $text).keyboardType(.decimalPad).onAppear { text = field.value.display }
+                TextField(field.label, text: $text).keyboardType(field.value.isNumber ? .decimalPad : .default).onAppear { text = field.value.display }
                 Button("Apply \(field.label)") { if case .number = field.value { if let value = Double(text) { changed(value) } } else { changed(text) } }
             }
         }.disabled(!enabled)

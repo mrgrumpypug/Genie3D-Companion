@@ -9,7 +9,7 @@ import { PEER_SERVICE } from '../../../packages/pairing-client/peerDiscovery';
 import { TransferControl } from './services/transferControl';
 
 const escapeText = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
-const CONNECTION_BUILD = '25 Oct · connection check 2';
+const CONNECTION_BUILD = 'Workspace preview · 25 Oct';
 
 class CompanionApp {
   private stateMachine: ConnectionStateMachine;

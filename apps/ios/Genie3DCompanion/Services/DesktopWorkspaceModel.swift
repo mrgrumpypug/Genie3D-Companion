@@ -14,6 +14,7 @@ enum WorkspaceValue: Decodable {
         else if let number = try? value.decode(Double.self) { self = .number(number) }
         else { self = .text(try value.decode(String.self)) }
     }
+    var isNumber: Bool { if case .number = self { return true }; return false }
     var raw: Any { switch self { case .text(let value): return value; case .number(let value): return value; case .bool(let value): return value } }
     var display: String { switch self { case .text(let value): return value; case .number(let value): return String(format: "%g", value); case .bool(let value): return value ? "On" : "Off" } }
 }

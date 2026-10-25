@@ -126,8 +126,8 @@ public enum RemotePairingClient {
         return try await PeerTransport.shared.execute(["action": "workspace", "record": record, "command": value])
     }
     static func heartbeat() async -> Bool {
-        if peerRecord() != nil { let reply = try? await peerCommand(["type": "ping"]); return reply?["connected"] as? Bool == true }
-        guard let record = load(), let reply = try? await command(record, ["type": "ping"]) else { return false }
+        if peerRecord() != nil { let reply = try? await peerCommand(["type": "ping", "directOnly": true]); return reply?["connected"] as? Bool == true }
+        guard let record = load(), let reply = try? await command(record, ["type": "ping", "directOnly": true]) else { return false }
         return reply["connected"] as? Bool == true
     }
     private static func cryptKey(_ record: RemotePairingRecord, _ direction: String) throws -> SymmetricKey {
