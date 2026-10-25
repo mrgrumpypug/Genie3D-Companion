@@ -37,7 +37,7 @@ private struct WorkspaceReply: Decodable { let workspace: WorkspaceDocument; let
     private var deviceID = ""
     func refresh() async {
         let network = NetworkService.shared
-        guard let desktop = network.currentDesktop, desktop.remote, network.connectionState.isConnected else { synchronized = false; message = "Connection lost. Desktop work may still be running."; return }
+        guard let desktop = network.currentDesktop, desktop.remote == true, network.connectionState.isConnected else { synchronized = false; message = "Connection lost. Desktop work may still be running."; return }
         guard !pending && !refreshing else { return }
         if deviceID != desktop.deviceId { workspace = nil; deviceID = desktop.deviceId }
         let token = epoch
