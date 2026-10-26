@@ -15,97 +15,149 @@ import UniformTypeIdentifiers
     @State private var settings: WorkspaceDocument?
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importError = ""
+    @State private var connectionDetails = false
     @State private var erase = false
     @State private var points: [[String: Double]] = []
     public init(selectedTab: Binding<Int>) { _selectedTab = selectedTab }
     private var canEdit: Bool { model.synchronized && !model.pending && networkService.connectionState.isConnected && model.workspace?.busy != true }
     public var body: some View {
         NavigationStack {
-            List {
-                Section("Desktop connection") {
-                    LabeledContent(networkService.currentDesktop?.name ?? "No desktop paired", value: networkService.connectionState.rawValue)
-                    if networkService.currentDesktop == nil { Button("Pair with Desktop") { selectedTab = 4 } }
-                    Text(model.message).font(.footnote).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
-                    Button("Refresh workspace") { Task { await model.refresh() } }
-                }
-                if let workspace = model.workspace {
-                    Section("Desktop workspace") {
-                        Text(workspace.project.isEmpty ? "Untitled project" : workspace.project).font(.headline)
-                        Text("\(workspace.mode) · \(workspace.stage)").font(.subheadline)
-                        if workspace.stage == "Input" {
-                            TextField("Prompt", text: $prompt, axis: .vertical).lineLimit(3...8)
-                                .onChange(of: prompt) { _, text in
-                                    if text != workspace.prompt && !promptDirty { promptRevision = workspace.revision; promptDirty = true }
-                                }
-                            Button("Apply prompt") { let text = prompt; let revision = promptRevision.isEmpty ? workspace.revision : promptRevision; Task { await model.send(["type": "workspace_edit", "field": "prompt", "value": text, "revision": revision]); if model.workspace?.prompt == text { promptDirty = false } } }.disabled(!canEdit)
-                            if promptDirty && promptRevision != workspace.revision { Text("Desktop changed. Your draft is preserved; applying it requires review.").font(.footnote).foregroundStyle(.orange) }
-                        } else if !workspace.prompt.isEmpty { Text(workspace.prompt) }
-                        ForEach(workspace.inputs) { input in
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(alignment: .top) {
-                                    if let data = input.imageData, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().frame(width: 80, height: 80).accessibilityLabel(input.name) }
-                                    VStack(alignment: .leading) {
-                                        Text(input.name)
-                                        Text(input.role == "received" ? "Received on desktop · not staged" : input.selected ? "Staged / selected" : "Not selected").font(.caption).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(model.workspace?.project.isEmpty == false ? model.workspace!.project : "Untitled project").font(.title2.bold())
+                            Text(networkService.currentDesktop?.name ?? "No desktop paired").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Button { connectionDetails = true } label: {
+                            Label(networkService.connectionState.isConnected ? "Connected" : "Offline", systemImage: networkService.connectionState.isConnected ? "checkmark.shield" : "wifi.slash")
+                                .font(.caption.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 8)
+                        }.buttonStyle(.bordered).accessibilityLabel("Desktop connection details")
+                    }
+                    if !networkService.connectionState.isConnected || !model.synchronized {
+                        Label(model.message, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.secondary)
+                        if networkService.currentDesktop == nil { Button("Pair with desktop") { selectedTab = 4 }.buttonStyle(.borderedProminent) }
+                    }
+                    if let workspace = model.workspace {
+                        HStack {
+                            Text(workspace.mode).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(workspace.stage).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        workspaceCard {
+                            HStack { Text("Desktop omnibox").font(.headline); Spacer(); Text("\(workspace.inputs.filter { $0.role != "received" && $0.selected }.count) selected").font(.caption).foregroundStyle(.secondary) }
+                            if workspace.stage == "Input" {
+                                TextField("Drop an image or describe your 3D model", text: $prompt, axis: .vertical)
+                                    .lineLimit(2...6).padding(.vertical, 10)
+                                    .onChange(of: prompt) { _, text in
+                                        if text != workspace.prompt && !promptDirty { promptRevision = workspace.revision; promptDirty = true }
                                     }
+                                if promptDirty {
+                                    HStack {
+                                        Text("Unsaved changes").font(.caption).foregroundStyle(.secondary)
+                                        Spacer()
+                                        Button("Save prompt") { savePrompt(workspace) }.disabled(!canEdit)
+                                    }
+                                    if promptRevision != workspace.revision { Text("Desktop changed. Your draft is preserved; review before saving.").font(.caption).foregroundStyle(.orange) }
                                 }
-                                if input.role == "received" && workspace.stage == "Input" { Button("Stage in workspace") { send(["type": "workspace_edit", "field": "stage_received", "value": input.id]) }.disabled(!canEdit) }
-                                ForEach(workspace.actions.filter { $0.id == "select:\(input.id)" || $0.id == "include:\(input.id)" }) { action in actionButton(action) }
+                            } else if !workspace.prompt.isEmpty { Text(workspace.prompt).font(.callout) }
+                            if workspace.inputs.contains(where: { $0.role != "received" }) {
+                                ScrollView(.horizontal) {
+                                    HStack(alignment: .top, spacing: 12) {
+                                        ForEach(workspace.inputs.filter { $0.role != "received" }) { input in inputTile(input, workspace: workspace) }
+                                    }.padding(3)
+                                }
+                            }
+                            Divider()
+                            HStack {
+                                Button { selectedTab = 1 } label: { Label("Camera", systemImage: "camera") }
+                                Spacer()
+                                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 20, matching: .images) { Label("Photos", systemImage: "photo.on.rectangle") }
+                            }.buttonStyle(.bordered)
+                            if !importError.isEmpty { Text(importError).font(.caption).foregroundStyle(.red) }
+                        }
+                        if workspace.inputs.contains(where: { $0.role == "received" }) {
+                            DisclosureGroup {
+                                ScrollView(.horizontal) {
+                                    HStack(alignment: .top, spacing: 12) {
+                                        ForEach(workspace.inputs.filter { $0.role == "received" }) { input in inputTile(input, workspace: workspace) }
+                                    }.padding(3)
+                                }
+                            } label: { Label("Received photos · not staged", systemImage: "tray.and.arrow.down").font(.subheadline) }
+                        }
+                        if !workspace.fields.isEmpty {
+                            workspaceCard {
+                                ForEach(workspace.fields.filter { $0.readOnly == true || $0.id == "model" || $0.id == "octree_resolution" || $0.id == "octreeResolution" }) { field in
+                                    HStack { Text(field.label).foregroundStyle(.secondary); Spacer(); Text(field.options?.first(where: { $0.id == field.value.display })?.label ?? field.value.display).multilineTextAlignment(.trailing) }.font(.subheadline)
+                                }
+                                Button { settings = workspace } label: { HStack { Text("Generation settings"); Spacer(); Image(systemName: "chevron.right") } }
                             }
                         }
-                        if workspace.inputs.isEmpty { Text("No inputs staged in desktop workspace.").foregroundStyle(.secondary) }
-                        HStack {
-                            Button("Take photo") { selectedTab = 1 }
-                            Spacer()
-                            PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 20, matching: .images) { Text("Choose photos") }
+                        if workspace.actions.contains(where: { $0.id == "mask_stroke" && $0.enabled }), let input = workspace.inputs.first(where: { $0.selected }), let data = input.imageData, let image = UIImage(data: data) {
+                            workspaceCard {
+                                Text("Review & refine mask").font(.headline)
+                                Toggle("Erase", isOn: $erase)
+                                Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+                                    .overlay { GeometryReader { geometry in
+                                        Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0)
+                                            .onChanged { value in
+                                                guard canEdit, points.count < 127, geometry.size.width > 0, geometry.size.height > 0 else { return }
+                                                points.append(["x": Double(min(1, max(0, value.location.x / geometry.size.width))), "y": Double(min(1, max(0, value.location.y / geometry.size.height)))])
+                                            }
+                                            .onEnded { _ in
+                                                guard !points.isEmpty else { return }
+                                                let stroke = points; points = []
+                                                send(["type": "workspace_action", "action": "mask_stroke", "value": ["points": stroke, "erase": erase, "radius": 0.035]])
+                                            })
+                                    }}.accessibilityLabel("Mask brush preview")
+                            }
                         }
-                        Text("Photos arrive in desktop intake. Stage received photos explicitly above.").font(.footnote).foregroundStyle(.secondary)
-                        if !importError.isEmpty { Text(importError).foregroundStyle(.red) }
-                        if !workspace.fields.isEmpty { Button("Settings") { settings = workspace } }
-                    }
-                    if workspace.actions.contains(where: { $0.id == "mask_stroke" && $0.enabled }), let input = workspace.inputs.first(where: { $0.selected }), let data = input.imageData, let image = UIImage(data: data) {
-                        Section("Refine mask") {
-                            Toggle("Erase", isOn: $erase)
-                            Text("Draw on the preview. Changes are applied to the desktop mask.").font(.caption)
-                            Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-                                .overlay { GeometryReader { geometry in
-                                    Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0)
-                                        .onChanged { value in
-                                            guard canEdit, points.count < 127, geometry.size.width > 0, geometry.size.height > 0 else { return }
-                                            points.append(["x": Double(min(1, max(0, value.location.x / geometry.size.width))), "y": Double(min(1, max(0, value.location.y / geometry.size.height)))])
-                                        }
-                                        .onEnded { _ in
-                                            guard !points.isEmpty else { return }
-                                            let stroke = points; points = []
-                                            send(["type": "workspace_action", "action": "mask_stroke", "value": ["points": stroke, "erase": erase, "radius": 0.035]])
-                                        })
-                                }}.accessibilityLabel("Mask brush preview")
+                        if let job = workspace.job {
+                            workspaceCard {
+                                Label("Generation", systemImage: "cube").font(.headline)
+                                Text(job.stage ?? job.state)
+                                Text("Job \(job.id)").font(.caption).foregroundStyle(.secondary)
+                                if let error = job.error { Text(error).foregroundStyle(.red) }
+                                if let progress = job.progress { ProgressView(value: progress); Text("\(Int(progress * 100))%").font(.caption) }
+                            }
                         }
-                    }
-                    if let job = workspace.job {
-                        Section("Generation") {
-                            Text("Job \(job.id)").font(.caption)
-                            Text(job.state)
-                            if let stage = job.stage { Text(stage).font(.footnote) }
-                            if let error = job.error { Text(error).foregroundStyle(.red) }
-                            if let progress = job.progress { ProgressView(value: progress); Text("\(Int(progress * 100))%") }
+                        let actions = workspace.actions.filter { $0.id != "mask_stroke" && !$0.id.hasPrefix("select:") && !$0.id.hasPrefix("include:") && !$0.id.hasPrefix("remove:") }
+                        if let primary = actions.first {
+                            actionButton(primary).buttonStyle(.borderedProminent).controlSize(.large)
                         }
-                    }
-                    if let file = workspace.download {
-                        Section("Download to phone") {
-                            Text("\(file.name) · \(String(format: "%.1f", Double(file.size) / 1048576)) MiB")
-                            Button("Save GLB to phone") { Task { do { downloadFile = WorkspaceFile(data: try await model.download(file)); downloadName = file.name; savingDownload = true } catch { model.message = error.localizedDescription } } }.disabled(model.downloading || !canEdit)
-                            if model.downloading { ProgressView("Downloading GLB…") }
+                        if actions.count > 1 {
+                            DisclosureGroup("More actions") { ForEach(Array(actions.dropFirst())) { action in actionButton(action).buttonStyle(.bordered) } }
                         }
-                    }
-                    Section(workspace.stage == "Result" ? "Result actions" : "Next step") {
-                        if !workspace.notice.isEmpty { Text(workspace.notice).font(.footnote) }
-                        ForEach(workspace.actions.filter { $0.id != "mask_stroke" && !$0.id.hasPrefix("select:") && !$0.id.hasPrefix("include:") }) { action in actionButton(action) }
-                    }
-                }
-                Section { Button("Transfer activity") { selectedTab = 3 } }
+                        if let file = workspace.download {
+                            workspaceCard {
+                                Text("Download to phone").font(.headline)
+                                Text("\(file.name) · \(String(format: "%.1f", Double(file.size) / 1048576)) MiB").font(.caption)
+                                Button("Save GLB to phone") { Task { do { downloadFile = WorkspaceFile(data: try await model.download(file)); downloadName = file.name; savingDownload = true } catch { model.message = error.localizedDescription } } }.disabled(model.downloading || !canEdit).buttonStyle(.bordered)
+                                if model.downloading { ProgressView("Downloading GLB…") }
+                            }
+                        }
+                        if !workspace.notice.isEmpty { Text(workspace.notice).font(.footnote).foregroundStyle(.secondary) }
+                        Text(model.pending ? "Syncing with desktop…" : model.message).font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
+                    } else if networkService.connectionState.isConnected { ProgressView("Synchronizing desktop workspace…") }
+                    Button("Transfer & job activity") { selectedTab = 3 }.font(.subheadline)
+                }.padding(20)
             }
-            .navigationTitle("Genie3D")
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("Workspace")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $connectionDetails) {
+                NavigationStack {
+                    Form {
+                        LabeledContent("Desktop", value: networkService.currentDesktop?.name ?? "Not paired")
+                        LabeledContent("Connection", value: networkService.connectionState.rawValue)
+                        Text(model.message).font(.footnote)
+                        Button("Refresh workspace") { Task { await model.refresh() } }
+                        Button("Pairing & settings") { connectionDetails = false; selectedTab = 4 }
+                    }.navigationTitle("Desktop connection")
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { connectionDetails = false } } }
+                }.presentationDetents([.medium, .large])
+            }
             .onChange(of: model.workspace?.revision) { _, _ in if !promptDirty { prompt = model.workspace?.prompt ?? ""; promptRevision = model.workspace?.revision ?? "" } }
             .fileExporter(isPresented: $savingDownload, document: downloadFile, contentType: UTType(filenameExtension: "glb") ?? .data, defaultFilename: downloadName) { result in
                 switch result { case .success: model.message = "GLB saved to your chosen phone location."; case .failure(let error): model.message = error.localizedDescription }
@@ -134,10 +186,33 @@ import UniformTypeIdentifiers
             }
         }
     }
+    private func savePrompt(_ workspace: WorkspaceDocument) {
+        let text = prompt, revision = promptRevision.isEmpty ? workspace.revision : promptRevision
+        Task { await model.send(["type": "workspace_edit", "field": "prompt", "value": text, "revision": revision]); if model.workspace?.prompt == text { promptDirty = false } }
+    }
+    private func workspaceCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14, content: content).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+    }
+    private func inputTile(_ input: WorkspaceInput, workspace: WorkspaceDocument) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Group {
+                if let data = input.imageData, let image = UIImage(data: data) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else { Label("Preview unavailable", systemImage: "photo").font(.caption).foregroundStyle(.secondary) }
+            }.frame(width: 126, height: 116).background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).stroke(input.selected ? Color.accentColor : .clear, lineWidth: 2) }
+                .accessibilityLabel(input.name)
+            Text(input.name).font(.caption).lineLimit(2)
+            Text(input.role == "received" ? "Received · not staged" : input.selected ? "Selected" : "Not selected").font(.caption2).foregroundStyle(.secondary)
+            if input.role == "received" && workspace.stage == "Input" { Button("Stage") { send(["type": "workspace_edit", "field": "stage_received", "value": input.id]) }.buttonStyle(.bordered).disabled(!canEdit) }
+            ForEach(workspace.actions.filter { $0.id == "select:\(input.id)" || $0.id == "include:\(input.id)" || $0.id == "remove:\(input.id)" }) { action in actionButton(action).buttonStyle(.bordered) }
+        }.frame(width: 126, alignment: .leading)
+    }
     private func send(_ command: [String: Any]) { Task { await model.send(command) } }
     private func actionButton(_ action: WorkspaceAction) -> some View {
         VStack(alignment: .leading) {
-            Button(action.label) { send(["type": "workspace_action", "action": action.id]) }.disabled(!canEdit || !action.enabled)
+            Button { send(["type": "workspace_action", "action": action.id]) } label: { Text(action.label).frame(maxWidth: .infinity) }.disabled(!canEdit || !action.enabled)
             if !action.enabled, let reason = action.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
         }
     }

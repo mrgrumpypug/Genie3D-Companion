@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: com.genie3d
   deploymentTarget:
     iOS: 17.0
-  xcodeVersion: "15.4"
+  xcodeVersion: "26.0"
 settings:
   SWIFT_VERSION: "5.9"
   CODE_SIGNING_ALLOWED: NO
@@ -36,3 +36,23 @@ targets:
       - path: Genie3DCompanionTests
     dependencies:
       - target: Genie3DCompanion
+
+  Genie3DCompanionUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Genie3DCompanionUITests
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Genie3DCompanion
+
+schemes:
+  Genie3DCompanion:
+    build:
+      targets:
+        Genie3DCompanion: all
+    test:
+      targets:
+        - Genie3DCompanionUITests

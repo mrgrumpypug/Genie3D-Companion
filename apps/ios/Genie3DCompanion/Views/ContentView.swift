@@ -9,7 +9,7 @@ public struct ContentView: View {
         TabView(selection: $selectedTab) {
             HomeView(selectedTab: $selectedTab)
                 .tabItem {
-                    Label("Home", systemImage: "house.fill")
+                    Label("Workspace", systemImage: "square.grid.2x2")
                 }
                 .tag(0)
             
@@ -27,7 +27,7 @@ public struct ContentView: View {
             
             TransfersView()
                 .tabItem {
-                    Label("Transfers", systemImage: "arrow.up.circle.fill")
+                    Label("Activity", systemImage: "waveform.path")
                 }
                 .tag(3)
             
@@ -37,7 +37,7 @@ public struct ContentView: View {
                 }
                 .tag(4)
         }
-        .accentColor(.blue)
+        .tint(.blue)
         .task { while !Task.isCancelled { await DesktopWorkspaceModel.shared.refresh(); try? await Task.sleep(nanoseconds: 2_500_000_000) } }
     }
 }

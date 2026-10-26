@@ -14,7 +14,7 @@ on:
 
 jobs:
   build-ipa:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       GENIE_PAIRING_SERVICE_URL: ${{ vars.GENIE_PAIRING_SERVICE_URL }}
     steps:
@@ -34,7 +34,12 @@ jobs:
 
 
       - name: Select Xcode
-        run: sudo xcode-select -switch /Applications/Xcode_15.4.app/Contents/Developer
+        run: |
+          XCODE=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -n 1)
+          test -n "$XCODE" || { echo 'An installed stable Xcode 26.x is required.'; exit 1; }
+          sudo xcode-select -switch "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version | grep '^26\.'
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -43,7 +48,6 @@ jobs:
         working-directory: apps/ios
         run: |
           xcodegen generate
-          sed -i '' 's/objectVersion = [0-9]*/objectVersion = 56/g' Genie3DCompanion.xcodeproj/project.pbxproj
 
       - name: Build Unsigned Device App
         working-directory: apps/ios
@@ -80,4 +84,35 @@ jobs:
         with:
           name: Genie3DCompanion-iOS-unsigned
           path: apps/ios/Genie3DCompanion-unsigned.ipa
+          retention-days: 14
+
+      - name: Qualify native navigation on current and older iOS
+        working-directory: apps/ios
+        run: |
+          mkdir -p qualification
+          xcrun simctl list devices available --json > qualification/devices.json
+          python3 - <<'PY'
+          import json, pathlib
+          devices=json.loads(pathlib.Path('qualification/devices.json').read_text())['devices']
+          found={}
+          for runtime,items in devices.items():
+              group='current' if 'iOS-26-' in runtime else 'older' if any(x in runtime for x in ['iOS-18-','iOS-17-']) else None
+              phones=[d for d in items if 'iPhone' in d['name'] and d.get('isAvailable')]
+              if group and phones: found[group]=phones[0]['udid']
+          pathlib.Path('qualification/targets.txt').write_text(''.join(k+' '+v+'\n' for k,v in found.items()))
+          pathlib.Path('qualification/coverage.txt').write_text('Current iOS simulator: '+str('current' in found)+'\nOlder iOS simulator: '+str('older' in found)+'\n')
+          if 'current' not in found: raise SystemExit('iOS26 simulator runtime required for Liquid Glass qualification')
+          PY
+          while read -r GROUP DEVICE; do
+            xcodebuild test -project Genie3DCompanion.xcodeproj -scheme Genie3DCompanion \
+              -destination "platform=iOS Simulator,id=$DEVICE" \
+              -resultBundlePath "qualification/$GROUP.xcresult" CODE_SIGNING_ALLOWED=NO
+          done < qualification/targets.txt
+
+      - name: Upload native UI qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Genie3DCompanion-iOS-navigation-evidence
+          path: apps/ios/qualification
           retention-days: 14
