@@ -62,7 +62,8 @@ class CompanionApp {
       </header>
 
       <main><div data-screen="home">
-        <section class="card" id="connection-card">
+        <details class="card" id="connection-card" open>
+          <summary>Computer connection</summary>
           <div class="card-title">
             <span>Computer Connection</span>
             <button class="btn-secondary" id="btn-pair-toggle">Enter Code / Pair</button>
@@ -75,17 +76,17 @@ class CompanionApp {
             <p id="connection-check-details" style="overflow-wrap:anywhere"></p>
             <button class="btn-secondary" id="btn-check-connection">Check connection again</button>
           </details>
-        </section>
+        </details>
 
         <section class="card" id="desktop-workspace"></section>
-        <section class="card scan-card" id="workspace-capture">
+        <section class="card scan-card" id="workspace-capture" aria-label="Add workspace input">
           <div class="scan-symbol" aria-hidden="true">⌖</div>
           <h2>Add workspace input</h2>
-          <p>Take photos or choose images from your library. They arrive in desktop intake. Stage received photos explicitly in the workspace above.</p>
+          <p>Photos arrive in desktop intake. Select �Stage in workspace� after receipt.</p>
           <input type="file" id="home-camera-input" accept="image/*" capture="environment" style="display: none;" />
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; margin-top: 10px;">
-            <button class="btn-primary" id="btn-home-camera" style="padding: 14px 10px; font-size: 1rem; font-weight: 700;">📷 Take Photo</button>
-            <button class="btn-primary" id="btn-home-gallery" style="padding: 14px 10px; font-size: 1rem; font-weight: 700;">🖼️ Choose Photos</button>
+            <button class="btn-secondary" id="btn-home-camera" style="padding: 14px 10px; font-size: 1rem; font-weight: 700;">📷 Take Photo</button>
+            <button class="btn-secondary" id="btn-home-gallery" style="padding: 14px 10px; font-size: 1rem; font-weight: 700;">🖼️ Choose Photos</button>
           </div>
           <button class="btn-secondary" id="btn-open-capture" style="margin-top: 10px; width: 100%;">Open Live Camera Viewfinder</button>
         </section>
@@ -108,9 +109,9 @@ class CompanionApp {
           </div>
         </section>
 
-        <section class="card">
+        <section class="card" id="home-activity">
           <div class="card-title">
-            <span>TRANSFER QUEUE</span>
+            <span>Transfers</span>
             <button class="btn-secondary" id="btn-open-transfers">Details</button>
           </div>
           <p id="home-queue" style="margin: 6px 0 10px; font-weight: 600;">0 pending</p>
@@ -180,7 +181,7 @@ class CompanionApp {
             </div>
           </div>
         </section>
-        </div><div data-screen="settings" hidden><section class="card"><div class="card-title">DESKTOP CONNECTION</div><p>Enter the desktop pairing code. Compare the verification number on both devices.</p><button class="btn-primary" id="btn-settings-pair">Pair Desktop</button><button class="btn-secondary" id="btn-reconnect">Reconnect</button><button class="btn-secondary" id="btn-forget">Forget Desktop</button></section></div></main>
+        </div><div data-screen="settings" hidden><section class="card"><div class="card-title">DESKTOP CONNECTION</div><p>Enter the desktop pairing code. Compare the verification number on both devices.</p><button class="btn-primary" id="btn-settings-pair">Pair Desktop</button><button class="btn-secondary" id="btn-reconnect">Reconnect</button><button class="btn-secondary" id="btn-forget">Forget Desktop</button></section><section class="card"><h2>Companion test downloads</h2><p><a href="https://github.com/mrgrumpypug/Genie3D-Companion-Pages/releases/tag/companion-workspace-927fccd" target="_blank" rel="noopener">Android APK and unsigned iOS IPA</a></p><p>The IPA requires signing before installation.</p></section></div></main>
 
       <nav aria-label="Companion tabs">
         ${(['home', 'capture', 'projects', 'transfers', 'settings'] as const).map((tab, index) => `<button class="nav-item ${index === 0 ? 'active' : ''}" data-tab="${tab}" aria-current="${index === 0 ? 'page' : 'false'}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="${['M3 10 12 3l9 7v11h-6v-7H9v7H3Z', 'M3 7h4l2-3h6l2 3h4v14H3ZM16 14a4 4 0 1 1-8 0 4 4 0 0 1 8 0', 'M3 5h7l2 3h9v13H3Z', 'M3 4h18v16H3ZM3 14h5l2 3h4l2-3h5', 'M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M6 18l2-2m8-8 2-2M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0'][index]}"/></svg><span>${tab[0].toUpperCase() + tab.slice(1)}</span></button>`).join('')}
@@ -325,6 +326,12 @@ class CompanionApp {
       void this.workspace?.refresh();
       dot.className = 'status-dot';
       const dev = this.stateMachine.getDevice();
+      const connectionCard = document.getElementById('connection-card') as HTMLDetailsElement | null;
+      if (connectionCard) {
+        const online = status === 'connected_local' || status === 'connected_remote';
+        if (connectionCard.dataset.online !== String(online)) connectionCard.open = !online;
+        connectionCard.dataset.online = String(online);
+      }
       const checkDetails = document.getElementById('connection-check-details');
       if (checkDetails) {
         const connection = dev?.remote?.service === PEER_SERVICE ? 'Peer connection' : dev?.remote ? 'Direct HTTPS' : dev ? 'Local Wi-Fi connection' : 'Not paired';
