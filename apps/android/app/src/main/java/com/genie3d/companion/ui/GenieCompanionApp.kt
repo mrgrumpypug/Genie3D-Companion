@@ -282,6 +282,7 @@ fun TransfersScreen(
     onNewBatch: () -> Unit,
     onRetryFailed: () -> Unit
 ) {
+    val workspace by com.genie3d.companion.network.DesktopWorkspaceService.workspace.collectAsState()
     val hasVerified = queue.any { it.status == TransferStatus.UPLOADED_AND_VERIFIED }
     val hasFailed = queue.any { it.status == TransferStatus.FAILED }
     val hasUploading = queue.any { it.status in listOf(TransferStatus.UPLOADING, TransferStatus.PAUSED, TransferStatus.IMPORTING) }
@@ -297,7 +298,7 @@ fun TransfersScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Transfers", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Activity", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = onNewBatch,
@@ -314,6 +315,18 @@ fun TransfersScreen(
             }
         }
 
+        workspace?.job?.let { job ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(workspace?.project ?: "Current project", style = MaterialTheme.typography.titleMedium)
+                    Text(job.stage ?: job.state)
+                    job.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    job.progress?.let { LinearProgressIndicator(progress = it.toFloat(), modifier = Modifier.fillMaxWidth()) }
+                    if (!connectionState.isConnected) Text("Connection lost. Desktop work may still be running.")
+                    TextButton(onClick = onStartGeneration) { Text("Open workspace") }
+                }
+            }
+        }
         if (desktop?.remote == true) { TextButton(onClick = { NetworkService.shared.cancelAllTransfers() }) { Text("Cancel all transfers") } }
         if (desktop?.remote == true && hasVerified) {
             Card(
@@ -329,7 +342,7 @@ fun TransfersScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Review staged inputs on Home")
+                        Text("Review staged inputs on Workspace")
                     }
                     if (generationMessage.isNotEmpty()) {
                         Text(generationMessage, fontSize = 12.sp, color = Color.White)

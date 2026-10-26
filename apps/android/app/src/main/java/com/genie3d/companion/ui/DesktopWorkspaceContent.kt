@@ -107,7 +107,7 @@ import java.io.File
                     if (dirty && promptRevision != current.revision) Text("Desktop changed. Your draft is preserved; applying it requires review.")
                 } else if (current.prompt.isNotEmpty()) Text(current.prompt)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    current.inputs.filter { it.role != "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit) }
+                    current.inputs.filter { it.role != "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit && !dirty) }
                 }
                 if (current.inputs.isEmpty()) Text("No inputs staged in desktop workspace.")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -119,7 +119,7 @@ import java.io.File
                 if (current.inputs.any { it.role == "received" }) {
                     var intakeExpanded by rememberSaveable { mutableStateOf(false) }
                     TextButton(onClick = { intakeExpanded = !intakeExpanded }) { Text("Received photos · not staged (${current.inputs.count { it.role == "received" }})") }
-                    if (intakeExpanded) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) { current.inputs.filter { it.role == "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit) } }
+                    if (intakeExpanded) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) { current.inputs.filter { it.role == "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit && !dirty) } }
                 }
                 if (importError.isNotEmpty()) Text(importError, color = MaterialTheme.colorScheme.error)
                 if (current.fields.isNotEmpty()) Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
@@ -161,11 +161,11 @@ import java.io.File
                 }
                 if (current.notice.isNotEmpty()) Text(current.notice)
                 val actions = current.actions.filter { it.id != "mask_stroke" && !it.id.startsWith("select:") && !it.id.startsWith("include:") && !it.id.startsWith("remove:") }
-                actions.firstOrNull()?.let { WorkspaceActionButton(it, canEdit) }
+                actions.firstOrNull()?.let { WorkspaceActionButton(it, canEdit && !dirty) }
                 if (actions.size > 1) {
                     var more by rememberSaveable { mutableStateOf(false) }
                     TextButton(onClick = { more = !more }) { Text("More actions") }
-                    if (more) actions.drop(1).forEach { WorkspaceActionButton(it, canEdit) }
+                    if (more) actions.drop(1).forEach { WorkspaceActionButton(it, canEdit && !dirty) }
                 }
                 Text(if (pending) "Syncing with desktop…" else message, style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { scope.launchRefresh() }) { Text("Refresh workspace") }

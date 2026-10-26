@@ -25,7 +25,7 @@ public struct ContentView: View {
                 }
                 .tag(2)
             
-            TransfersView()
+            TransfersView(selectedTab: $selectedTab)
                 .tabItem {
                     Label("Activity", systemImage: "waveform.path")
                 }

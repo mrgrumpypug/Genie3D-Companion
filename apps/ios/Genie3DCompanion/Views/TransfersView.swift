@@ -3,13 +3,15 @@ import PhotosUI
 
 public struct TransfersView: View {
     @ObservedObject var networkService = NetworkService.shared
+    @ObservedObject private var workspaceModel = DesktopWorkspaceModel.shared
+    @Binding var selectedTab: Int
     
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importError = ""
-    public init() {}
+    public init(selectedTab: Binding<Int>) { _selectedTab = selectedTab }
     
     public var body: some View {
-        NavigationView {
+        NavigationStack {
             ZStack {
                 Color(red: 11/255, green: 16/255, blue: 32/255)
                     .edgesIgnoringSafeArea(.all)
@@ -30,7 +32,7 @@ public struct TransfersView: View {
                     }
                 } else {
                     List {
-                        Section("Workspace") { Text("Review staged inputs and start generation from Home. Received photos are not automatically selected.").font(.footnote) }
+                        Section("Workspace") { Text("Review staged inputs and start generation from Workspace. Received photos are not automatically selected.").font(.footnote) }
                         ForEach(networkService.uploadQueue) { item in
                             HStack(spacing: 12) {
                                 Image(systemName: "photo")
@@ -72,7 +74,19 @@ public struct TransfersView: View {
                     .listStyle(PlainListStyle())
                 }
             }
-            .navigationTitle("Transfers")
+            .navigationTitle("Activity")
+            .safeAreaInset(edge: .top) {
+                if let job = workspaceModel.workspace?.job {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(workspaceModel.workspace?.project ?? "Current project").font(.headline)
+                        Text(job.stage ?? job.state).font(.subheadline)
+                        if let error = job.error { Text(error).foregroundStyle(.red) }
+                        if let progress = job.progress { ProgressView(value: progress) }
+                        if !networkService.connectionState.isConnected { Text("Connection lost. Desktop work may still be running.").font(.caption) }
+                        Button("Open workspace") { selectedTab = 0 }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding().background(.background)
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 VStack {
                     if !importError.isEmpty { Text(importError).font(.footnote).foregroundColor(.red) }

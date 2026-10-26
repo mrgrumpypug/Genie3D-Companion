@@ -75,6 +75,8 @@ jobs:
             exit 1
           fi
           echo "Found app at: $APP_PATH"
+          plutil -extract DTSDKName raw -o - "$APP_PATH/Info.plist"
+          plutil -extract MinimumOSVersion raw -o - "$APP_PATH/Info.plist"
           cp -r "$APP_PATH" Payload/
           zip -r Genie3DCompanion-unsigned.ipa Payload
           rm -rf Payload
@@ -107,6 +109,7 @@ jobs:
             xcodebuild test -project Genie3DCompanion.xcodeproj -scheme Genie3DCompanion \
               -destination "platform=iOS Simulator,id=$DEVICE" \
               -resultBundlePath "qualification/$GROUP.xcresult" CODE_SIGNING_ALLOWED=NO
+            xcrun xcresulttool export attachments --path "qualification/$GROUP.xcresult" --output-path "qualification/$GROUP-attachments"
           done < qualification/targets.txt
 
       - name: Upload native UI qualification

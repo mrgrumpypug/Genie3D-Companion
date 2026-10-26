@@ -212,7 +212,7 @@ import UniformTypeIdentifiers
     private func send(_ command: [String: Any]) { Task { await model.send(command) } }
     private func actionButton(_ action: WorkspaceAction) -> some View {
         VStack(alignment: .leading) {
-            Button { send(["type": "workspace_action", "action": action.id]) } label: { Text(action.label).frame(maxWidth: .infinity) }.disabled(!canEdit || !action.enabled)
+            Button { send(["type": "workspace_action", "action": action.id]) } label: { Text(action.label).frame(maxWidth: .infinity) }.disabled(!canEdit || !action.enabled || promptDirty)
             if !action.enabled, let reason = action.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
         }
     }
