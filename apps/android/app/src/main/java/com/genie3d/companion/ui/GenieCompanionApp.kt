@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,7 @@ import com.genie3d.companion.ui.theme.*
 fun GenieCompanionApp(onStartCapture: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { com.genie3d.companion.network.DesktopWorkspaceService.refresh(); kotlinx.coroutines.delay(2500) } }
     var selectedTab by remember { mutableIntStateOf(0) }
+    val screenState = rememberSaveableStateHolder()
     val networkService = NetworkService.shared
     val connectionState by networkService.connectionState.collectAsState()
     val desktop by networkService.currentDesktop.collectAsState()
@@ -45,8 +47,8 @@ fun GenieCompanionApp(onStartCapture: () -> Unit) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                    label = { Text("Home") },
+                    icon = { Icon(Icons.Default.Home, contentDescription = "Workspace") },
+                    label = { Text("Workspace") },
                     colors = NavigationBarItemDefaults.colors(selectedIconColor = AccentBlue)
                 )
                 NavigationBarItem(
@@ -76,10 +78,10 @@ fun GenieCompanionApp(onStartCapture: () -> Unit) {
                                 Badge { Text("$count") }
                             }
                         }) {
-                            Icon(Icons.Default.Upload, contentDescription = "Transfers")
+                            Icon(Icons.Default.Upload, contentDescription = "Activity")
                         }
                     },
-                    label = { Text("Transfers") },
+                    label = { Text("Activity") },
                     colors = NavigationBarItemDefaults.colors(selectedIconColor = AccentBlue)
                 )
                 NavigationBarItem(
@@ -98,6 +100,7 @@ fun GenieCompanionApp(onStartCapture: () -> Unit) {
                 .background(BgPrimary)
                 .padding(innerPadding)
         ) {
+            screenState.SaveableStateProvider(selectedTab) {
             when (selectedTab) {
                 0 -> HomeScreen(
                     connectionState = connectionState,
@@ -131,6 +134,7 @@ fun GenieCompanionApp(onStartCapture: () -> Unit) {
                     }
                 )
             }
+            }
         }
     }
 }
@@ -150,69 +154,24 @@ fun HomeScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Connection card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = BgSecondary),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("DESKTOP CONNECTION", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (connectionState.isConnected) StatusGreen else Color.Gray)
-                        )
-                        Text(connectionState.displayName, fontSize = 12.sp, color = Color.White)
-                    }
-                }
-                if (desktop != null) {
-                    Text(desktop.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    Text(desktop.endpoint, fontSize = 12.sp, color = Color.Gray)
-                } else {
-                    Text("No Desktop Paired", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    Text("Scan the QR code displayed on Genie3D desktop to pair.", fontSize = 12.sp, color = Color.Gray)
-                    Button(
-                        onClick = onNavigateToSettings,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
-                    ) {
-                        Text("Pair with Desktop")
-                    }
-                }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Workspace", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onNavigateToSettings) {
+                Icon(if (connectionState.isConnected) Icons.Default.CheckCircle else Icons.Default.WifiOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (connectionState.isConnected) "Connected" else "Offline")
             }
+        }
+        if (!connectionState.isConnected) {
+            Text(if (desktop == null) "Pair with your Genie3D desktop to review the workspace." else "Connection lost. Desktop work may still be running.", style = MaterialTheme.typography.bodyMedium)
+            if (desktop == null) Button(onClick = onNavigateToSettings) { Text("Pair with desktop") }
         }
 
         DesktopWorkspaceContent(onCapture = onNavigateToCapture)
 
-        // Quick Queue Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = BgSecondary),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("TRANSFER QUEUE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
-                    Text("$queueCount items in queue", fontSize = 14.sp, color = Color.White)
-                }
-                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.Gray)
-            }
-        }
+        Text("$queueCount photos in transfer activity", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+
 }
 
 @Composable

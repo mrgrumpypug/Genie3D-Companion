@@ -5,6 +5,12 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,9 +38,9 @@ import java.io.File
     val pending by service.pending.collectAsState()
     val synced by service.synchronized.collectAsState()
     val connection by NetworkService.shared.connectionState.collectAsState()
-    var prompt by remember { mutableStateOf("") }
-    var promptRevision by remember { mutableStateOf("") }
-    var dirty by remember { mutableStateOf(false) }
+    var prompt by rememberSaveable { mutableStateOf("") }
+    var promptRevision by rememberSaveable { mutableStateOf("") }
+    var dirty by rememberSaveable { mutableStateOf(false) }
     var settings by remember { mutableStateOf<WorkspaceDocument?>(null) }
     var erase by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf("") }
@@ -81,40 +87,49 @@ import java.io.File
     }
     LaunchedEffect(workspace?.revision) { if (!dirty) { prompt = workspace?.prompt ?: ""; promptRevision = workspace?.revision ?: "" } }
     val canEdit = synced && connection.isConnected && !pending && workspace?.busy != true
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Desktop workspace", style = MaterialTheme.typography.titleLarge)
-            Text(message, style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             val scope = rememberCoroutineScope()
-            TextButton(onClick = { scope.launchRefresh() }) { Text("Refresh workspace") }
+            if (!synced) Text(message, style = MaterialTheme.typography.bodySmall)
+            if (workspace == null && connection.isConnected) CircularProgressIndicator()
             workspace?.let { current ->
                 Text(current.project.ifEmpty { "Untitled project" }, style = MaterialTheme.typography.titleMedium)
                 Text("${current.mode} · ${current.stage}")
+                Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Desktop omnibox", style = MaterialTheme.typography.titleMedium)
                 if (current.stage == "Input") {
-                    OutlinedTextField(value = prompt, onValueChange = { if (!dirty) promptRevision = current.revision; dirty = true; prompt = it.take(4000) }, label = { Text("Prompt") }, modifier = Modifier.fillMaxWidth())
-                    Button(enabled = canEdit, onClick = { service.send(JSONObject().put("type", "workspace_edit").put("field", "prompt").put("value", prompt).put("revision", promptRevision)) }) { Text("Apply prompt") }
+                    OutlinedTextField(value = prompt, onValueChange = { if (!dirty) promptRevision = current.revision; dirty = true; prompt = it.take(4000) }, label = { Text("Describe your 3D model") }, modifier = Modifier.fillMaxWidth())
+                    if (dirty) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Unsaved changes", style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = canEdit, onClick = { service.send(JSONObject().put("type", "workspace_edit").put("field", "prompt").put("value", prompt).put("revision", promptRevision)) }) { Text("Save prompt") }
+                    }
                     if (dirty && prompt == current.prompt) SideEffect { dirty = false }
                     if (dirty && promptRevision != current.revision) Text("Desktop changed. Your draft is preserved; applying it requires review.")
                 } else if (current.prompt.isNotEmpty()) Text(current.prompt)
-                for (input in current.inputs) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        WorkspaceImage(input, Modifier.size(80.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(input.name)
-                            Text(if (input.role == "received") "Received on desktop · not staged" else if (input.selected) "Staged / selected" else "Not selected", style = MaterialTheme.typography.bodySmall)
-                            if (input.role == "received" && current.stage == "Input") TextButton(enabled = canEdit, onClick = { service.send(JSONObject().put("type", "workspace_edit").put("field", "stage_received").put("value", input.id)) }) { Text("Stage in workspace") }
-                            current.actions.filter { it.id == "select:${input.id}" || it.id == "include:${input.id}" }.forEach { WorkspaceActionButton(it, canEdit) }
-                        }
-                    }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    current.inputs.filter { it.role != "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit) }
                 }
                 if (current.inputs.isEmpty()) Text("No inputs staged in desktop workspace.")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = onCapture, modifier = Modifier.weight(1f)) { Text("Take photo") }
                     Button(onClick = { gallery.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("Choose photos") }
                 }
-                Text("Photos arrive in desktop intake. Stage received photos explicitly above.", style = MaterialTheme.typography.bodySmall)
+                }
+                }
+                if (current.inputs.any { it.role == "received" }) {
+                    var intakeExpanded by rememberSaveable { mutableStateOf(false) }
+                    TextButton(onClick = { intakeExpanded = !intakeExpanded }) { Text("Received photos · not staged (${current.inputs.count { it.role == "received" }})") }
+                    if (intakeExpanded) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) { current.inputs.filter { it.role == "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit) } }
+                }
                 if (importError.isNotEmpty()) Text(importError, color = MaterialTheme.colorScheme.error)
-                if (current.fields.isNotEmpty()) OutlinedButton(onClick = { settings = current }) { Text("Settings") }
+                if (current.fields.isNotEmpty()) Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        current.fields.filter { it.readOnly == true || it.id in listOf("model", "octree_resolution", "octreeResolution") }.forEach { field ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(field.label); Text(field.options?.firstOrNull { it.id == field.value.asString }?.label ?: field.value.asString) }
+                        }
+                        TextButton(onClick = { settings = current }) { Text("Generation settings") }
+                    }
+                }
                 if (current.actions.any { it.id == "mask_stroke" && it.enabled }) {
                     val selected = current.inputs.firstOrNull { it.selected }
                     if (selected != null) {
@@ -145,9 +160,16 @@ import java.io.File
                     if (downloadMessage.isNotEmpty()) Text(downloadMessage)
                 }
                 if (current.notice.isNotEmpty()) Text(current.notice)
-                current.actions.filter { it.id != "mask_stroke" && !it.id.startsWith("select:") && !it.id.startsWith("include:") }.forEach { WorkspaceActionButton(it, canEdit) }
+                val actions = current.actions.filter { it.id != "mask_stroke" && !it.id.startsWith("select:") && !it.id.startsWith("include:") && !it.id.startsWith("remove:") }
+                actions.firstOrNull()?.let { WorkspaceActionButton(it, canEdit) }
+                if (actions.size > 1) {
+                    var more by rememberSaveable { mutableStateOf(false) }
+                    TextButton(onClick = { more = !more }) { Text("More actions") }
+                    if (more) actions.drop(1).forEach { WorkspaceActionButton(it, canEdit) }
+                }
+                Text(if (pending) "Syncing with desktop…" else message, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { scope.launchRefresh() }) { Text("Refresh workspace") }
             }
-        }
     }
     settings?.let { current ->
         ModalBottomSheet(onDismissRequest = { settings = null }) {
@@ -171,6 +193,16 @@ private fun kotlinx.coroutines.CoroutineScope.launchRefresh() = launch { Desktop
 @Composable private fun WorkspaceImage(input: WorkspaceInput, modifier: Modifier) {
     val image = remember(input.previewData) { try { input.previewData?.substringAfter(',')?.let { Base64.decode(it, Base64.DEFAULT) }?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } } catch (_: Exception) { null } }
     if (image != null) Image(image, contentDescription = input.name, modifier = modifier)
+    else Box(modifier) { Text("Preview unavailable", style = MaterialTheme.typography.labelSmall) }
+}
+@Composable private fun WorkspaceInputTile(input: WorkspaceInput, workspace: WorkspaceDocument, enabled: Boolean) {
+    Column(Modifier.width(132.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        WorkspaceImage(input, Modifier.size(132.dp, 116.dp).clip(RoundedCornerShape(12.dp)).border(if (input.selected) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)))
+        Text(input.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(if (input.role == "received") "Received · not staged" else if (input.selected) "Selected" else "Not selected", style = MaterialTheme.typography.labelSmall)
+        if (input.role == "received" && workspace.stage == "Input") OutlinedButton(enabled = enabled, onClick = { DesktopWorkspaceService.send(JSONObject().put("type", "workspace_edit").put("field", "stage_received").put("value", input.id)) }) { Text("Stage") }
+        workspace.actions.filter { it.id in listOf("select:${input.id}", "include:${input.id}", "remove:${input.id}") }.forEach { WorkspaceActionButton(it, enabled) }
+    }
 }
 @Composable private fun WorkspaceMask(input: WorkspaceInput, revision: String, erase: Boolean, enabled: Boolean) {
     val image = remember(input.previewData) { try { input.previewData?.substringAfter(',')?.let { Base64.decode(it, Base64.DEFAULT) }?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } } catch (_: Exception) { null } } ?: return
