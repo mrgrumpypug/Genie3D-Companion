@@ -5,6 +5,14 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,9 +102,13 @@ import java.io.File
             workspace?.let { current ->
                 Text(current.project.ifEmpty { "Untitled project" }, style = MaterialTheme.typography.titleMedium)
                 Text("${current.mode} · ${current.stage}")
+                val actions = current.actions.filter { it.id != "mask_stroke" && !it.id.startsWith("select:") && !it.id.startsWith("include:") && !it.id.startsWith("remove:") }
                 Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (current.stage == "Input") "Desktop omnibox" else if (current.stage == "Result") "Result" else current.stage, style = MaterialTheme.typography.titleMedium)
+                if (current.stage != "Input") Text(if (current.stage == "Result") "Result" else current.stage, style = MaterialTheme.typography.titleMedium)
+                if (current.stage == "Input") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    current.inputs.filter { it.role != "received" }.forEach { input -> CompactWorkspaceInput(input, current, canEdit && !dirty) }
+                }
                 if (current.stage == "Input") {
                     OutlinedTextField(value = prompt, onValueChange = { if (!dirty) promptRevision = current.revision; dirty = true; prompt = it.take(4000) }, label = { Text("Describe your 3D model") }, modifier = Modifier.fillMaxWidth())
                     if (dirty) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -107,13 +119,21 @@ import java.io.File
                     if (dirty && promptRevision != current.revision) Text("Desktop changed. Your draft is preserved; applying it requires review.")
                 } else if (current.prompt.isNotEmpty()) Text(current.prompt)
                 if (current.stage == "Result") current.inputs.firstOrNull { it.selected }?.let { WorkspaceImage(it, Modifier.fillMaxWidth().height(280.dp)) }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (current.stage != "Input") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     current.inputs.filter { it.role != "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit && !dirty) }
                 }
-                if (current.inputs.isEmpty()) Text("No inputs staged in desktop workspace.")
-                if (current.stage == "Input") Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = onCapture, modifier = Modifier.weight(1f)) { Text("Take photo") }
-                    Button(onClick = { gallery.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("Choose photos") }
+                if (current.stage == "Input") {
+                    current.fields.firstOrNull { it.id == "model" }?.let { field -> Text(field.options?.firstOrNull { it.id == field.value.asString }?.label ?: field.value.asString, style = MaterialTheme.typography.labelSmall) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onCapture) { Icon(Icons.Default.CameraAlt, contentDescription = "Take photo") }
+                        IconButton(onClick = { gallery.launch("image/*") }) { Icon(Icons.Default.PhotoLibrary, contentDescription = "Choose photos") }
+                        if (current.fields.isNotEmpty()) IconButton(onClick = { settings = current }) { Icon(Icons.Default.Tune, contentDescription = "Generation settings") }
+                        Spacer(Modifier.weight(1f))
+                        actions.firstOrNull()?.let { action ->
+                            FilledIconButton(enabled = canEdit && !dirty && action.enabled, onClick = { service.send(JSONObject().put("type", "workspace_action").put("action", action.id)) }) { Icon(Icons.Default.ArrowUpward, contentDescription = action.label) }
+                        }
+                    }
+                    actions.firstOrNull()?.let { if (!it.enabled && it.reason != null) Text(it.reason, style = MaterialTheme.typography.bodySmall) }
                 }
                 }
                 }
@@ -123,7 +143,7 @@ import java.io.File
                     if (intakeExpanded) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) { current.inputs.filter { it.role == "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit && !dirty) } }
                 }
                 if (importError.isNotEmpty()) Text(importError, color = MaterialTheme.colorScheme.error)
-                if (current.fields.isNotEmpty()) Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                if (current.stage != "Input" && current.fields.isNotEmpty()) Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         current.fields.filter { it.readOnly == true || it.id in listOf("model", "octree_resolution", "octreeResolution") }.forEach { field ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(field.label); Text(field.options?.firstOrNull { it.id == field.value.asString }?.label ?: field.value.asString) }
@@ -161,8 +181,7 @@ import java.io.File
                     if (downloadMessage.isNotEmpty()) Text(downloadMessage)
                 }
                 if (current.notice.isNotEmpty()) Text(current.notice)
-                val actions = current.actions.filter { it.id != "mask_stroke" && !it.id.startsWith("select:") && !it.id.startsWith("include:") && !it.id.startsWith("remove:") }
-                actions.firstOrNull()?.let { WorkspaceActionButton(it, canEdit && !dirty) }
+                if (current.stage != "Input") actions.firstOrNull()?.let { WorkspaceActionButton(it, canEdit && !dirty) }
                 if (actions.size > 1) {
                     var more by rememberSaveable { mutableStateOf(false) }
                     TextButton(onClick = { more = !more }) { Text("More actions") }
@@ -195,6 +214,18 @@ private fun kotlinx.coroutines.CoroutineScope.launchRefresh() = launch { Desktop
     val image = remember(input.previewData) { try { input.previewData?.substringAfter(',')?.let { Base64.decode(it, Base64.DEFAULT) }?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } } catch (_: Exception) { null } }
     if (image != null) Image(image, contentDescription = input.name, modifier = modifier)
     else Box(modifier) { Text("Preview unavailable", style = MaterialTheme.typography.labelSmall) }
+}
+@Composable private fun CompactWorkspaceInput(input: WorkspaceInput, workspace: WorkspaceDocument, enabled: Boolean) {
+    val select = workspace.actions.firstOrNull { it.id == "select:${input.id}" || it.id == "include:${input.id}" }
+    val remove = workspace.actions.firstOrNull { it.id == "remove:${input.id}" }
+    Box(Modifier.size(72.dp)) {
+        WorkspaceImage(input, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
+            .border(if (input.selected) 2.dp else 1.dp, if (input.selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled && select?.enabled == true) { select?.let { DesktopWorkspaceService.send(JSONObject().put("type", "workspace_action").put("action", it.id)) } })
+        if (remove != null) IconButton(modifier = Modifier.align(Alignment.TopEnd).size(40.dp), enabled = enabled && remove.enabled, onClick = { DesktopWorkspaceService.send(JSONObject().put("type", "workspace_action").put("action", remove.id)) }) {
+            Icon(Icons.Default.Close, contentDescription = "Remove ${input.name}")
+        }
+    }
 }
 @Composable private fun WorkspaceInputTile(input: WorkspaceInput, workspace: WorkspaceDocument, enabled: Boolean) {
     Column(Modifier.width(132.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {

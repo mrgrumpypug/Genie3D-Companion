@@ -453,3 +453,21 @@ button:disabled { opacity: .5; cursor: default; }
 button:disabled { opacity: .5; cursor: default; }
 
 .workspace-result-preview { width: 100%; max-height: 320px; object-fit: contain; border-radius: 12px; background: var(--bg-surface); }
+
+/* Compact input composer follows the desktop thumbnail scale. */
+.workspace-composer { border-radius: 22px; border: 1.5px solid #7484e5; }
+.workspace-composer .card-title { display: none; }
+.compact-inputs { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 8px; }
+.compact-input { position: relative; flex: 0 0 72px; width: 72px; height: 72px; }
+.compact-select { width: 72px; height: 72px; padding: 0; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); }
+.compact-select img { width: 100%; height: 100%; object-fit: cover; }
+.compact-input.is-selected .compact-select { border: 2px solid var(--accent); }
+.compact-preview-error { display: grid; place-items: center; width: 100%; height: 100%; }
+.compact-remove { position: absolute; top: 0; right: 0; width: 36px; height: 36px; border: 0; background: transparent; color: white; font-size: 22px; text-shadow: 0 1px 4px #000; }
+.workspace-composer textarea { width: 100%; }
+.composer-footer { display: flex; align-items: flex-end; gap: 8px; }
+.composer-footer #workspace-capture-slot { flex: 1; min-width: 0; }
+.composer-footer .workspace-primary { flex: 0 1 auto; margin: 0; }
+#desktop-workspace .workspace-composer #workspace-capture { padding: 0; background: transparent; border: 0; }
+.workspace-composer #workspace-capture .scan-symbol, .workspace-composer #workspace-capture h2, .workspace-composer #workspace-capture p, .workspace-composer #btn-open-capture { display: none; }
+.workspace-composer #workspace-capture > div { margin-top: 0 !important; }
