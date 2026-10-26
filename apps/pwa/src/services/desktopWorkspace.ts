@@ -39,7 +39,7 @@ export class DesktopWorkspace {
   async refresh() {
     if (this.loading || this.sending || this.downloading) return;
     const device = this.device();
-    if (!device || !this.connected()) { this.synchronized = false; this.setMessage('Connection lost. Desktop work may still be running. Reconnect to synchronize.'); this.enableActions(false); return; }
+    if (!device || !this.connected()) { this.synchronized = false; this.setMessage(device ? 'Connection lost. Desktop work may still be running. Reconnect to synchronize.' : 'Pair with your Genie3D desktop to review its workspace.'); this.enableActions(false); return; }
     if (this.deviceId !== device.deviceId) { this.snapshot = undefined; this.incoming = undefined; this.deviceId = device.deviceId; }
     const epoch = this.epoch;
     this.loading = true;

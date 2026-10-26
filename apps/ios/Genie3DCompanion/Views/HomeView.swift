@@ -26,7 +26,7 @@ import UniformTypeIdentifiers
                 VStack(alignment: .leading, spacing: 20) {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(model.workspace?.project.isEmpty == false ? model.workspace!.project : "Untitled project").font(.title2.bold())
+                            Text(networkService.currentDesktop == nil ? "Your desktop workspace" : model.workspace?.project.isEmpty == false ? model.workspace!.project : "Untitled project").font(.title2.bold())
                             Text(networkService.currentDesktop?.name ?? "No desktop paired").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)

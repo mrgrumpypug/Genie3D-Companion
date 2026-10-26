@@ -6,6 +6,8 @@ final class NavigationTests: XCTestCase {
         app.launch()
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Your desktop workspace"].exists)
+        XCTAssertFalse(app.staticTexts["Connection lost. Desktop work may still be running."].exists)
         for title in ["Workspace", "Capture", "Projects", "Activity", "Settings"] {
             XCTAssertTrue(tabs.buttons[title].exists, "Missing native tab: \(title)")
         }

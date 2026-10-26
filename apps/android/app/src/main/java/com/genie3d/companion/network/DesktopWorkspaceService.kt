@@ -29,7 +29,9 @@ object DesktopWorkspaceService {
     suspend fun refresh() {
         val network = NetworkService.shared
         val device = network.currentDesktop.value
-        if (device == null || !device.remote || !network.connectionState.value.isConnected) { synchronized.value = false; message.value = "Connection lost. Desktop work may still be running."; return }
+        if (device == null) { _workspace.value = null; deviceID = null; synchronized.value = false; message.value = "Pair with your Genie3D desktop to review its workspace."; return }
+        if (!device.remote) { synchronized.value = false; message.value = "This older pairing supports photo transfers. Pair with the current desktop to synchronize its workspace."; return }
+        if (!network.connectionState.value.isConnected) { synchronized.value = false; message.value = "Connection lost. Desktop work may still be running."; return }
         if (pending.value || refreshing) return
         if (deviceID != device.deviceId) { _workspace.value = null; deviceID = device.deviceId }
         val token = epoch
