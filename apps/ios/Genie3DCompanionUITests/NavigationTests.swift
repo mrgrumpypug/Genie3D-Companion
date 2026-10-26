@@ -20,4 +20,16 @@ final class NavigationTests: XCTestCase {
             add(attachment)
         }
     }
+    @MainActor func testPopulatedComposer() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-workspace-ui-fixture")
+        app.launch()
+        XCTAssertTrue(app.otherElements["desktop-composer"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Example 1.png, selected"].exists)
+        XCTAssertTrue(app.buttons["Example 2.png, not selected"].exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Populated-composer-\(UIDevice.current.systemVersion)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 }

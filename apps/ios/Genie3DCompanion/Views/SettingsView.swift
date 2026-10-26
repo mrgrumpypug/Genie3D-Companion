@@ -126,7 +126,7 @@ public struct SettingsView: View {
                         HStack {
                             Text("Version")
                             Spacer()
-                            Text("2.0.0-alpha").foregroundColor(.gray)
+                            Text("\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))").foregroundColor(.gray)
                         }
                         HStack {
                             Text("Engine Target")
