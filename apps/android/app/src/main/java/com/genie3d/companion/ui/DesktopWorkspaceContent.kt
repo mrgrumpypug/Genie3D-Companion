@@ -96,7 +96,7 @@ import java.io.File
                 Text("${current.mode} · ${current.stage}")
                 Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Desktop omnibox", style = MaterialTheme.typography.titleMedium)
+                Text(if (current.stage == "Input") "Desktop omnibox" else if (current.stage == "Result") "Result" else current.stage, style = MaterialTheme.typography.titleMedium)
                 if (current.stage == "Input") {
                     OutlinedTextField(value = prompt, onValueChange = { if (!dirty) promptRevision = current.revision; dirty = true; prompt = it.take(4000) }, label = { Text("Describe your 3D model") }, modifier = Modifier.fillMaxWidth())
                     if (dirty) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -106,11 +106,12 @@ import java.io.File
                     if (dirty && prompt == current.prompt) SideEffect { dirty = false }
                     if (dirty && promptRevision != current.revision) Text("Desktop changed. Your draft is preserved; applying it requires review.")
                 } else if (current.prompt.isNotEmpty()) Text(current.prompt)
+                if (current.stage == "Result") current.inputs.firstOrNull { it.selected }?.let { WorkspaceImage(it, Modifier.fillMaxWidth().height(280.dp)) }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     current.inputs.filter { it.role != "received" }.forEach { input -> WorkspaceInputTile(input, current, canEdit && !dirty) }
                 }
                 if (current.inputs.isEmpty()) Text("No inputs staged in desktop workspace.")
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (current.stage == "Input") Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = onCapture, modifier = Modifier.weight(1f)) { Text("Take photo") }
                     Button(onClick = { gallery.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("Choose photos") }
                 }
@@ -127,7 +128,7 @@ import java.io.File
                         current.fields.filter { it.readOnly == true || it.id in listOf("model", "octree_resolution", "octreeResolution") }.forEach { field ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(field.label); Text(field.options?.firstOrNull { it.id == field.value.asString }?.label ?: field.value.asString) }
                         }
-                        TextButton(onClick = { settings = current }) { Text("Generation settings") }
+                        TextButton(onClick = { settings = current }) { Text(if (current.stage == "Result") "Export settings" else "Generation settings") }
                     }
                 }
                 if (current.actions.any { it.id == "mask_stroke" && it.enabled }) {

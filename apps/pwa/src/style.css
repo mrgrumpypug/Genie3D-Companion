@@ -451,3 +451,5 @@ button:disabled { opacity: .5; cursor: default; }
 #home-activity { padding: 12px 16px; }
 .nav-item { padding-left: 2px; padding-right: 2px; }
 button:disabled { opacity: .5; cursor: default; }
+
+.workspace-result-preview { width: 100%; max-height: 320px; object-fit: contain; border-radius: 12px; background: var(--bg-surface); }

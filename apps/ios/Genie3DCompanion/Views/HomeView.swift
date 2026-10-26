@@ -46,7 +46,7 @@ import UniformTypeIdentifiers
                             Text(workspace.stage).font(.subheadline).foregroundStyle(.secondary)
                         }
                         workspaceCard {
-                            HStack { Text("Desktop omnibox").font(.headline); Spacer(); Text("\(workspace.inputs.filter { $0.role != "received" && $0.selected }.count) selected").font(.caption).foregroundStyle(.secondary) }
+                            HStack { Text(workspace.stage == "Input" ? "Desktop omnibox" : workspace.stage == "Result" ? "Result" : workspace.stage).font(.headline); Spacer(); Text("\(workspace.inputs.filter { $0.role != "received" && $0.selected }.count) selected").font(.caption).foregroundStyle(.secondary) }
                             if workspace.stage == "Input" {
                                 TextField("Drop an image or describe your 3D model", text: $prompt, axis: .vertical)
                                     .lineLimit(2...6).padding(.vertical, 10)
@@ -62,6 +62,9 @@ import UniformTypeIdentifiers
                                     if promptRevision != workspace.revision { Text("Desktop changed. Your draft is preserved; review before saving.").font(.caption).foregroundStyle(.orange) }
                                 }
                             } else if !workspace.prompt.isEmpty { Text(workspace.prompt).font(.callout) }
+                            if workspace.stage == "Result", let input = workspace.inputs.first(where: { $0.selected }), let data = input.imageData, let image = UIImage(data: data) {
+                                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 300).accessibilityLabel("Current result preview: \(input.name)")
+                            }
                             if workspace.inputs.contains(where: { $0.role != "received" }) {
                                 ScrollView(.horizontal) {
                                     HStack(alignment: .top, spacing: 12) {
@@ -69,12 +72,14 @@ import UniformTypeIdentifiers
                                     }.padding(3)
                                 }
                             }
+                            if workspace.stage == "Input" {
                             Divider()
                             HStack {
                                 Button { selectedTab = 1 } label: { Label("Camera", systemImage: "camera") }
                                 Spacer()
                                 PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 20, matching: .images) { Label("Photos", systemImage: "photo.on.rectangle") }
                             }.buttonStyle(.bordered)
+                            }
                             if !importError.isEmpty { Text(importError).font(.caption).foregroundStyle(.red) }
                         }
                         if workspace.inputs.contains(where: { $0.role == "received" }) {
@@ -91,7 +96,7 @@ import UniformTypeIdentifiers
                                 ForEach(workspace.fields.filter { $0.readOnly == true || $0.id == "model" || $0.id == "octree_resolution" || $0.id == "octreeResolution" }) { field in
                                     HStack { Text(field.label).foregroundStyle(.secondary); Spacer(); Text(field.options?.first(where: { $0.id == field.value.display })?.label ?? field.value.display).multilineTextAlignment(.trailing) }.font(.subheadline)
                                 }
-                                Button { settings = workspace } label: { HStack { Text("Generation settings"); Spacer(); Image(systemName: "chevron.right") } }
+                                Button { settings = workspace } label: { HStack { Text(workspace.stage == "Result" ? "Export settings" : "Generation settings"); Spacer(); Image(systemName: "chevron.right") } }
                             }
                         }
                         if workspace.actions.contains(where: { $0.id == "mask_stroke" && $0.enabled }), let input = workspace.inputs.first(where: { $0.selected }), let data = input.imageData, let image = UIImage(data: data) {
