@@ -3,9 +3,9 @@
   "short_name": "Genie3D",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0B1020",
-  "theme_color": "#0B1020",
-  "orientation": "portrait",
+  "background_color": "#07070E",
+  "theme_color": "#07070E",
+  "orientation": "any",
   "icons": [
     {
       "src": "icon-192.png",

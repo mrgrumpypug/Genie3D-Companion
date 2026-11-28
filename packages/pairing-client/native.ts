@@ -1,10 +1,10 @@
 import { TransferControl } from './transferControl';
-import { workspaceRequest, downloadWorkspaceFile } from './workspaceClient';
-import type { WorkspaceCommand } from './workspace';
+import { workspaceRequest, downloadWorkspaceFile, fetchPreview3d } from './workspaceClient';
+import type { Preview3DMetadata, WorkspaceCommand } from './workspace';
 // Bundled into the existing native apps. No hosted JavaScript or separate VPN app.
 import { toBase64, requestPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64 } from './client';
 import { PEER_SERVICE } from './peerDiscovery';
-import type { RemoteDevice } from './client';
+import type { RemoteDevice, UploadImageMetadata, UploadMode, UploadOptions } from './client';
 import type { KnownDirectComputer } from './directProtocol';
 const host = globalThis as typeof globalThis & {
   webkit?: { messageHandlers?: { geniePeer?: { postMessage: (value: unknown) => void } } };
@@ -31,7 +31,28 @@ host.genieNativeHttps = (url, pin, body, signal) => new Promise((resolve, reject
   if (signal?.aborted) { cancel(); return; }
   emit({ type: 'https', id, url, pin, body });
 });
-async function execute(input: string | { action: string; record?: RemoteDevice; known?: KnownDirectComputer; code?: string; command?: Record<string, unknown>; bytes?: string; name?: string; download?: import('./workspace').WorkspaceDownload; uploadId?: string; control?: string }): Promise<unknown> {
+async function execute(input: string | {
+  action: string;
+  record?: RemoteDevice;
+  known?: KnownDirectComputer;
+  code?: string;
+  command?: Record<string, unknown>;
+  bytes?: string;
+  name?: string;
+  download?: import('./workspace').WorkspaceDownload;
+  preview?: Preview3DMetadata;
+  uploadId?: string;
+  control?: string;
+  uploadMode?: UploadMode;
+  originalWidth?: number;
+  originalHeight?: number;
+  originalBytes?: number;
+  encodedWidth?: number;
+  encodedHeight?: number;
+  encodedBytes?: number;
+  exifBaked?: boolean;
+  metadata?: UploadImageMetadata;
+}): Promise<unknown> {
   const request = typeof input === 'string' ? JSON.parse(input) : input;
   if (request.action === 'pair') {
     const known = request.known || remembered || (active ? { service: active.service, desktopPublicKey: active.desktopPublicKey, tlsPin: active.tlsPin } : undefined);
@@ -66,6 +87,7 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
     return { applied: true };
   }
   if (request.action === 'download' && request.download) return { bytes: toBase64(await downloadWorkspaceFile(active!, request.download)), name: request.download.name };
+  if (request.action === 'preview3d' && request.preview) return { bytes: toBase64((await fetchPreview3d(active!, request.preview)).bytes), sha256: request.preview.sha256 };
   if (request.action === 'workspace') return workspaceRequest(active!, (request.command || { type: 'workspace_get' }) as unknown as WorkspaceCommand);
   if (request.action === 'command') return remoteCommand(active!, request.command || {});
   if (request.action === 'upload') {
@@ -77,10 +99,23 @@ async function execute(input: string | { action: string; record?: RemoteDevice; 
     if (!uploads.has(key) && uploads.size >= 32) throw new Error('Transfer queue is busy.');
     const entry = uploads.get(key) || { control: new TransferControl(), committing: false }; uploads.set(key, entry);
     try {
-      return await uploadRemote(active!, new File([bytes], request.name || 'photo.jpg', { type: mime }), progress => emit({ type: 'upload', uploadId: id, state: 'uploading', progress }), {
-        directOnly: true, signal: entry.control.signal, waitUntilReady: () => entry.control.waitUntilReady(),
+      const meta: UploadImageMetadata = { ...(request.metadata || {}) };
+      if (request.uploadMode !== undefined) meta.uploadMode = request.uploadMode;
+      if (request.originalWidth !== undefined) meta.originalWidth = request.originalWidth;
+      if (request.originalHeight !== undefined) meta.originalHeight = request.originalHeight;
+      if (request.originalBytes !== undefined) meta.originalBytes = request.originalBytes;
+      if (request.encodedWidth !== undefined) meta.encodedWidth = request.encodedWidth;
+      if (request.encodedHeight !== undefined) meta.encodedHeight = request.encodedHeight;
+      if (request.encodedBytes !== undefined) meta.encodedBytes = request.encodedBytes;
+      if (request.exifBaked !== undefined) meta.exifBaked = request.exifBaked;
+      const uploadOptions: UploadOptions & { transferId?: string } = {
+        transferId: id,
+        signal: entry.control.signal,
+        waitUntilReady: () => entry.control.waitUntilReady(),
         onCommit: () => { entry.committing = true; committingUploads.set(key, Date.now() + 300000); if (committingUploads.size > 256) committingUploads.delete(committingUploads.keys().next().value!); emit({ type: 'upload', uploadId: id, state: 'importing', progress: 100 }); },
-      });
+        ...meta,
+      };
+      return await uploadRemote(active!, new File([bytes], request.name || 'photo.jpg', { type: mime }), progress => emit({ type: 'upload', uploadId: id, state: 'uploading', progress }), uploadOptions);
     } finally { uploads.delete(key); }
   }
   throw new Error('Unknown peer operation.');

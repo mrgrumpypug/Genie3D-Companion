@@ -1,3 +1,5 @@
+import type { RemoteDevice, UploadImageMetadata } from '../../../../packages/pairing-client/client';
+
 export type ConnectionStatus =
   | 'unpaired'
   | 'pairing'
@@ -22,7 +24,7 @@ export type TransferStatus =
   | 'cancelled';
 
 export interface PairedDeviceRecord {
-  remote?: import('../../../../packages/pairing-client/client').RemoteDevice;
+  remote?: RemoteDevice;
   deviceId: string;
   deviceName: string;
   desktopEndpoint: string;
@@ -47,6 +49,7 @@ export interface CaptureQueueItem {
   progressPercent: number;
   sha256: string;
   targetProjectId?: string;
+  uploadMetadata?: UploadImageMetadata;
   errorMessage?: string;
   transferId?: string;
   addedAt: number;

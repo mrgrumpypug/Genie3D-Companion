@@ -1,34 +1,187 @@
 import XCTest
 
 final class NavigationTests: XCTestCase {
+    @MainActor
+    private func waitForShell(in app: XCUIApplication, timeout: TimeInterval = 20) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if app.tabBars.firstMatch.exists || app.descendants(matching: .any)["adaptive-split-shell"].firstMatch.exists {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return app.tabBars.firstMatch.exists || app.descendants(matching: .any)["adaptive-split-shell"].firstMatch.exists
+    }
+
+    @MainActor
+    private func findSidebarSection(_ title: String, in app: XCUIApplication, timeout: TimeInterval = 10) -> XCUIElement {
+        let identifier = "nav-\(title.lowercased())"
+        let candidates: [XCUIElement] = [
+            app.descendants(matching: .any)[identifier].firstMatch,
+            app.buttons[title].firstMatch,
+            app.staticTexts[title].firstMatch
+        ]
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            for candidate in candidates where candidate.exists {
+                return candidate
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return candidates[0]
+    }
+
+    @MainActor
+    private func navigateToSection(_ title: String, in app: XCUIApplication) {
+        XCTAssertTrue(waitForShell(in: app), "App shell did not appear")
+        let tabs = app.tabBars.firstMatch
+        if tabs.exists {
+            XCTAssertTrue(tabs.buttons[title].waitForExistence(timeout: 10), "Missing native tab: \(title)")
+            tabs.buttons[title].tap()
+            return
+        }
+        let sidebarItem = findSidebarSection(title, in: app, timeout: 10)
+        XCTAssertTrue(sidebarItem.exists, "Missing iPad sidebar item: \(title)")
+        sidebarItem.tap()
+    }
+
     @MainActor func testNativeTabsAndWorkspace() {
         let app = XCUIApplication()
         app.launch()
-        let tabs = app.tabBars.firstMatch
-        XCTAssertTrue(tabs.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Your desktop workspace"].exists)
+
+        XCTAssertTrue(waitForShell(in: app))
+        XCTAssertTrue(app.staticTexts["Your desktop workspace"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Connection lost. Desktop work may still be running."].exists)
-        for title in ["Workspace", "Capture", "Projects", "Activity", "Settings"] {
-            XCTAssertTrue(tabs.buttons[title].exists, "Missing native tab: \(title)")
-        }
-        for title in ["Workspace", "Projects", "Activity", "Settings", "Workspace"] {
-            tabs.buttons[title].tap()
-            XCTAssertTrue(tabs.buttons[title].isSelected)
-            let attachment = XCTAttachment(screenshot: app.screenshot())
-            attachment.name = "Native-\(title)-\(UIDevice.current.systemVersion)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+
+        let tabs = app.tabBars.firstMatch
+        if tabs.exists {
+            for title in ["Workspace", "Capture", "Projects", "Activity", "Settings"] {
+                XCTAssertTrue(tabs.buttons[title].exists, "Missing native tab: \(title)")
+            }
+            for title in ["Workspace", "Projects", "Activity", "Settings", "Workspace"] {
+                tabs.buttons[title].tap()
+                XCTAssertTrue(tabs.buttons[title].isSelected)
+                let attachment = XCTAttachment(screenshot: app.screenshot())
+                attachment.name = "Native-\(title)-\(UIDevice.current.systemVersion)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        } else {
+            XCTAssertTrue(app.descendants(matching: .any)["adaptive-split-shell"].firstMatch.exists)
+            for title in ["Workspace", "Capture", "Projects", "Activity", "Settings"] {
+                XCTAssertTrue(findSidebarSection(title, in: app, timeout: 5).exists, "Missing sidebar item: \(title)")
+            }
+            for title in ["Projects", "Activity", "Settings", "Workspace"] {
+                navigateToSection(title, in: app)
+                let attachment = XCTAttachment(screenshot: app.screenshot())
+                attachment.name = "Native-iPad-\(title)-\(UIDevice.current.systemVersion)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
         }
     }
+
     @MainActor func testPopulatedComposer() {
         let app = XCUIApplication()
         app.launchArguments.append("-workspace-ui-fixture")
         app.launch()
+
         XCTAssertTrue(app.buttons["Example 1.png, selected"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Example 2.png, not selected"].exists)
+
+        let composer = app.otherElements["desktop-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        let window = app.windows.firstMatch
+        XCTAssertLessThanOrEqual(composer.frame.maxX, window.frame.maxX + 1.0)
+
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Populated-composer-\(UIDevice.current.systemVersion)"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    @MainActor func testModelCascadeSheetDrillDown() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-workspace-ui-fixture")
+        app.launch()
+
+        let cascadeButton = app.buttons["model-cascade-button"]
+        XCTAssertTrue(cascadeButton.waitForExistence(timeout: 20))
+        cascadeButton.tap()
+
+        XCTAssertTrue(app.navigationBars["Model"].waitForExistence(timeout: 10))
+        let instructionsRow = app.buttons["Instructions"]
+        XCTAssertTrue(instructionsRow.waitForExistence(timeout: 5))
+        instructionsRow.tap()
+
+        XCTAssertTrue(app.navigationBars["Instructions"].waitForExistence(timeout: 5))
+        let viewRow = app.buttons["View"]
+        XCTAssertTrue(viewRow.waitForExistence(timeout: 5))
+        viewRow.tap()
+
+        XCTAssertTrue(app.navigationBars["View"].waitForExistence(timeout: 5))
+        for label in ["Auto (3/4)", "Front 3/4", "Front", "Side Profile", "Rear 3/4"] {
+            XCTAssertTrue(app.buttons[label].exists, "Missing view preset: \(label)")
+        }
+    }
+
+    @MainActor func testResultStageAndPreview3DControls() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-workspace-result-fixture")
+        app.launch()
+
+        XCTAssertTrue(app.otherElements["preview-3d-canvas"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Pitch -15°"].exists)
+        XCTAssertTrue(app.buttons["Auto-Level"].exists)
+        XCTAssertTrue(app.buttons["Reset"].exists)
+        XCTAssertTrue(app.buttons["Textures"].exists)
+        XCTAssertTrue(app.buttons["Wireframe"].exists)
+        XCTAssertTrue(app.buttons["Spin"].exists)
+        XCTAssertTrue(app.buttons["Save GLB"].exists)
+    }
+
+    @MainActor func testBuriedOriginalQualitySetting() {
+        let app = XCUIApplication()
+        app.launch()
+
+        // Must NOT appear on Workspace primary UI
+        XCTAssertFalse(app.staticTexts["Photo Upload Quality"].exists)
+
+        navigateToSection("Settings", in: app)
+
+        // Buried inside Advanced DisclosureGroup (collapsed by default)
+        XCTAssertFalse(app.buttons["photo-upload-quality-picker"].exists)
+
+        let advancedCandidates: [XCUIElement] = [
+            app.buttons["advanced-disclosure"].firstMatch,
+            app.buttons["Advanced"].firstMatch,
+            app.otherElements["advanced-disclosure"].firstMatch
+        ]
+        var matchedAdvanced: XCUIElement?
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && matchedAdvanced == nil {
+            matchedAdvanced = advancedCandidates.first(where: { $0.exists })
+            if matchedAdvanced == nil {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+        }
+        guard let advanced = matchedAdvanced else {
+            XCTFail("Missing Advanced disclosure group in Settings")
+            return
+        }
+        advanced.tap()
+
+        XCTAssertTrue(app.staticTexts["Upload & Bandwidth"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["photo-upload-quality-picker"].exists)
+    }
+
+    @MainActor func testWaitingForConnectionQueueItem() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-transfers-fixture")
+        app.launch()
+
+        navigateToSection("Activity", in: app)
+
+        XCTAssertTrue(app.staticTexts["Queued · Waiting for connection"].waitForExistence(timeout: 10))
     }
 }

@@ -70,6 +70,29 @@
               "height": { "type": "integer" }
             }
           },
+          "uploadMode": {
+            "type": "string",
+            "enum": ["compressed", "original"]
+          },
+          "originalResolution": {
+            "type": "object",
+            "required": ["width", "height"],
+            "properties": {
+              "width": { "type": "integer", "minimum": 1 },
+              "height": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "originalBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "encodedBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "exifBaked": {
+            "type": "boolean"
+          },
           "pose": {
             "type": "object",
             "description": "Camera pose matrix or translation + quaternion in world coordinates",

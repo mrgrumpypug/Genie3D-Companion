@@ -1,6 +1,7 @@
 import { DIRECT_PREFIX, directAddress, directInvitation } from './directProtocol.ts';
 import type { KnownDirectComputer } from './directProtocol.ts';
 import { DiscoveryRoom, PEER_SERVICE, codeSecret } from './peerDiscovery.ts';
+import type { Introduction } from './peerDiscovery.ts';
 // Protocol v2. Mirrored into desktop src/features/phone/remoteClient.ts and packages/pairing-client/client.ts.
 // P-256 ECDH -> HKDF-SHA256 -> direction-specific AES-256-GCM.
 // Compare the six-digit SAS on BOTH devices before desktop approval.
@@ -13,11 +14,37 @@ export interface RemoteDevice {
 export type ConnectionRoute = 'direct_https' | 'direct_lan' | 'direct_p2p' | 'relayed' | 'signaling_only';
 export const MAX_IMAGE = 32 * 1024 * 1024;
 export const CHUNK_SIZE = 16 * 1024;
-export interface UploadOptions {
+export type UploadMode = 'compressed' | 'original';
+export interface UploadImageMetadata {
+  uploadMode?: UploadMode;
+  originalWidth?: number;
+  originalHeight?: number;
+  originalBytes?: number;
+  encodedWidth?: number;
+  encodedHeight?: number;
+  encodedBytes?: number;
+  exifBaked?: boolean;
+}
+export interface UploadOptions extends UploadImageMetadata {
   directOnly?: boolean;
+  transferId?: string;
   signal?: AbortSignal;
   waitUntilReady?: () => Promise<void>;
   onCommit?: () => void;
+  metadata?: UploadImageMetadata;
+}
+function sanitizeUploadMetadata(options: UploadOptions): UploadImageMetadata {
+  const meta = options.metadata;
+  const uploadMode = options.uploadMode !== undefined ? options.uploadMode : meta?.uploadMode;
+  const exifBaked = options.exifBaked !== undefined ? options.exifBaked : meta?.exifBaked;
+  const out: UploadImageMetadata = {};
+  if (uploadMode === 'compressed' || uploadMode === 'original') out.uploadMode = uploadMode;
+  for (const key of ['originalWidth', 'originalHeight', 'originalBytes', 'encodedWidth', 'encodedHeight', 'encodedBytes'] as const) {
+    const val = options[key] !== undefined ? options[key] : meta?.[key];
+    if (typeof val === 'number' && Number.isSafeInteger(val) && val >= 0) out[key] = val;
+  }
+  if (typeof exifBaked === 'boolean') out.exifBaked = exifBaked;
+  return out;
 }
 export function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
@@ -137,12 +164,143 @@ interface WebRTCSession {
   dc: RTCDataChannel | null;
   route: ConnectionRoute;
   connecting?: Promise<RTCDataChannel | null>;
+  disconnectTimer?: ReturnType<typeof setTimeout>;
   pending: Map<string, { resolve: (res: any) => void; reject: (err: any) => void; timer: ReturnType<typeof setTimeout> }>;
 }
+interface PooledDiscoveryRoom {
+  key: string;
+  deviceId: string;
+  room: DiscoveryRoom | null;
+  opening: Promise<DiscoveryRoom> | null;
+  waiters: Map<string, (message: Introduction) => void>;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  closed: boolean;
+}
 const nextConnectionAttempt = new Map<string, number>();
+const failureCounts = new Map<string, number>();
 const activeSessions = new Map<string, WebRTCSession>();
+const pooledRooms = new Map<string, PooledDiscoveryRoom>();
+const tunnelRetainCounts = new Map<string, number>();
 const directVerified = new Set<string>();
 class RemoteCommandError extends Error {}
+
+let boundOnline = false;
+let boundConnection = false;
+function handleNetworkChange(): void {
+  nextConnectionAttempt.clear();
+  failureCounts.clear();
+  for (const [deviceId, session] of [...activeSessions.entries()]) {
+    const ice = session.pc.iceConnectionState;
+    const conn = session.pc.connectionState;
+    if (ice === 'disconnected' || ice === 'failed' || conn === 'disconnected' || conn === 'failed') {
+      closePeerSession(deviceId);
+    }
+  }
+}
+function ensureNetworkListeners(): void {
+  if (!boundOnline && typeof globalThis.addEventListener === 'function') {
+    boundOnline = true;
+    try { globalThis.addEventListener('online', handleNetworkChange); } catch {}
+  }
+  const nav = typeof navigator !== 'undefined' ? (navigator as any) : undefined;
+  if (!boundConnection && nav?.connection && typeof nav.connection.addEventListener === 'function') {
+    boundConnection = true;
+    try { nav.connection.addEventListener('change', handleNetworkChange); } catch {}
+  }
+}
+ensureNetworkListeners();
+
+function closePooledRoom(deviceId: string, expected?: PooledDiscoveryRoom): void {
+  const entry = pooledRooms.get(deviceId);
+  if (!entry || (expected && entry !== expected)) return;
+  entry.closed = true;
+  clearTimeout(entry.idleTimer);
+  entry.idleTimer = undefined;
+  pooledRooms.delete(deviceId);
+  entry.waiters.clear();
+  entry.room?.close();
+  entry.room = null;
+}
+
+function retainPeerTunnel(device: RemoteDevice): () => void {
+  if (device.service !== PEER_SERVICE) return () => {};
+  tunnelRetainCounts.set(device.deviceId, (tunnelRetainCounts.get(device.deviceId) || 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = (tunnelRetainCounts.get(device.deviceId) || 1) - 1;
+    if (next <= 0) {
+      tunnelRetainCounts.delete(device.deviceId);
+      const entry = pooledRooms.get(device.deviceId);
+      if (entry && entry.waiters.size === 0) closePooledRoom(device.deviceId, entry);
+    } else {
+      tunnelRetainCounts.set(device.deviceId, next);
+    }
+  };
+}
+
+async function acquirePooledRoom(device: RemoteDevice, secret: Uint8Array<ArrayBuffer>): Promise<{ entry: PooledDiscoveryRoom; room: DiscoveryRoom }> {
+  const key = `${device.deviceId}:${device.desktopPublicKey}`;
+  let entry = pooledRooms.get(device.deviceId);
+  if (entry && entry.key !== key) {
+    closePooledRoom(device.deviceId, entry);
+    entry = undefined;
+  }
+  if (!entry) {
+    const newEntry: PooledDiscoveryRoom = {
+      key,
+      deviceId: device.deviceId,
+      room: null,
+      opening: null,
+      waiters: new Map(),
+      closed: false,
+    };
+    pooledRooms.set(device.deviceId, newEntry);
+    newEntry.opening = DiscoveryRoom.open(secret, `device:${device.deviceId}`, message => {
+      const handler = newEntry.waiters.get(message.id);
+      if (handler) handler(message);
+    }).then(opened => {
+      if (newEntry.closed || pooledRooms.get(device.deviceId) !== newEntry) {
+        opened.close();
+        throw new Error('Discovery tunnel closed.');
+      }
+      newEntry.room = opened;
+      return opened;
+    }).catch(error => {
+      if (pooledRooms.get(device.deviceId) === newEntry) {
+        closePooledRoom(device.deviceId, newEntry);
+      }
+      throw error;
+    });
+    entry = newEntry;
+  }
+  clearTimeout(entry.idleTimer);
+  entry.idleTimer = undefined;
+  const room = entry.room || await entry.opening!;
+  if (entry.closed || pooledRooms.get(device.deviceId) !== entry) {
+    throw new Error('Discovery tunnel closed.');
+  }
+  return { entry, room };
+}
+
+function releaseRoomWaiter(deviceId: string, entry: PooledDiscoveryRoom | undefined, msgId: string): void {
+  if (!entry) return;
+  entry.waiters.delete(msgId);
+  if (entry.closed || pooledRooms.get(deviceId) !== entry) return;
+  if (entry.waiters.size === 0) {
+    const retained = (tunnelRetainCounts.get(deviceId) || 0) > 0;
+    if (!retained) {
+      closePooledRoom(deviceId, entry);
+    } else {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = setTimeout(() => {
+        if (entry.waiters.size === 0) closePooledRoom(deviceId, entry);
+      }, 25000);
+      (entry.idleTimer as any).unref?.();
+    }
+  }
+}
 
 export function getDeviceRoute(deviceId: string): ConnectionRoute {
   return directVerified.has(deviceId) ? 'direct_https' : activeSessions.get(deviceId)?.route || 'signaling_only';
@@ -150,24 +308,36 @@ export function getDeviceRoute(deviceId: string): ConnectionRoute {
 
 export function closePeerSession(deviceId: string): void {
   directVerified.delete(deviceId);
+  nextConnectionAttempt.delete(deviceId);
+  failureCounts.delete(deviceId);
+  if ((tunnelRetainCounts.get(deviceId) || 0) === 0) {
+    closePooledRoom(deviceId);
+  }
   const session = activeSessions.get(deviceId);
   if (session) {
     activeSessions.delete(deviceId);
+    if (session.disconnectTimer) { clearTimeout(session.disconnectTimer); delete session.disconnectTimer; }
+    session.pc.oniceconnectionstatechange = null;
+    session.pc.onconnectionstatechange = null;
     if (session.dc) { session.dc.onclose = null; session.dc.onerror = null; session.dc.onmessage = null; }
     for (const [, p] of session.pending) { clearTimeout(p.timer); p.reject(new Error('Session closed.')); }
-    session.pending.clear(); session.dc?.close(); session.pc.close();
+    session.pending.clear();
+    try { session.dc?.close(); } catch {}
+    try { session.pc.close(); } catch {}
   }
 }
 
-async function inspectRoute(pc: RTCPeerConnection): Promise<ConnectionRoute> {
+async function inspectRoute(pc: RTCPeerConnection, dc?: RTCDataChannel | null): Promise<ConnectionRoute> {
+  let sawRelay = false;
   try {
     const stats = await pc.getStats();
     let selectedPair: any = null;
     stats.forEach(report => {
       if (report.type === 'transport' && report.selectedCandidatePairId) {
-        selectedPair = stats.get(report.selectedCandidatePairId);
-      } else if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.nominated) {
-        selectedPair = report;
+        const pair = stats.get(report.selectedCandidatePairId);
+        if (pair) selectedPair = pair;
+      } else if (report.type === 'candidate-pair' && report.state === 'succeeded' && (report.nominated || report.writable)) {
+        if (!selectedPair || report.nominated) selectedPair = report;
       }
     });
     if (selectedPair) {
@@ -175,22 +345,72 @@ async function inspectRoute(pc: RTCPeerConnection): Promise<ConnectionRoute> {
       const remote = stats.get(selectedPair.remoteCandidateId);
       const lType = local?.candidateType || selectedPair.localCandidateType;
       const rType = remote?.candidateType || selectedPair.remoteCandidateType;
-      if (lType === 'relay' || rType === 'relay') return 'relayed';
+      if (lType === 'relay' || rType === 'relay') {
+        sawRelay = true;
+        return 'relayed';
+      }
       // Candidate types prove a direct route, not that both devices share Wi-Fi.
       return 'direct_p2p';
     }
   } catch {}
+  if (dc?.readyState === 'open' && !sawRelay) return 'direct_p2p';
   return 'signaling_only';
 }
 
+function waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (pc.iceGatheringState === 'complete') return resolve();
+    let settled = false;
+    let maxTimer: ReturnType<typeof setTimeout> | undefined;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    let sawSrflx = false;
+    let sawCandidate = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(maxTimer);
+      clearTimeout(settleTimer);
+      pc.removeEventListener('icegatheringstatechange', onState);
+      pc.removeEventListener('icecandidate', onCandidate);
+      resolve();
+    };
+    const onState = () => {
+      if (pc.iceGatheringState === 'complete') settle();
+    };
+    const onCandidate = (event: RTCPeerConnectionIceEvent) => {
+      const cand = event?.candidate;
+      if (!cand) {
+        settle();
+        return;
+      }
+      const candStr = typeof cand.candidate === 'string' ? cand.candidate : '';
+      const isSrflx = cand.type === 'srflx' || candStr.includes(' typ srflx');
+      if (isSrflx && !sawSrflx) {
+        sawSrflx = true;
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(settle, 400);
+        (settleTimer as any).unref?.();
+      } else if (!sawCandidate && !sawSrflx) {
+        sawCandidate = true;
+        settleTimer = setTimeout(settle, 2000);
+        (settleTimer as any).unref?.();
+      }
+    };
+    pc.addEventListener('icegatheringstatechange', onState);
+    pc.addEventListener('icecandidate', onCandidate);
+    maxTimer = setTimeout(settle, 6000);
+    (maxTimer as any).unref?.();
+  });
+}
+
 export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000): Promise<RTCDataChannel | null> {
+  ensureNetworkListeners();
   if (device.service.startsWith(DIRECT_PREFIX)) return null;
   if (typeof RTCPeerConnection === 'undefined') return null;
   const existing = activeSessions.get(device.deviceId);
   if (existing?.dc && existing.dc.readyState === 'open') return existing.dc;
   if (existing?.connecting) return existing.connecting;
   if ((nextConnectionAttempt.get(device.deviceId) || 0) > Date.now()) return null;
-  nextConnectionAttempt.set(device.deviceId, Date.now() + 60000);
 
   let owned: WebRTCSession | undefined;
   const promise = (async () => {
@@ -200,6 +420,34 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
       const session: WebRTCSession = { pc, dc, route: 'signaling_only', pending: new Map() };
       owned = session;
       activeSessions.set(device.deviceId, session);
+
+      const checkPcState = () => {
+        if (activeSessions.get(device.deviceId) !== session) return;
+        const ice = pc.iceConnectionState;
+        const conn = pc.connectionState;
+        if (ice === 'failed' || ice === 'closed' || conn === 'failed' || conn === 'closed') {
+          if (session.disconnectTimer) { clearTimeout(session.disconnectTimer); delete session.disconnectTimer; }
+          closePeerSession(device.deviceId);
+          return;
+        }
+        if (ice === 'disconnected' || conn === 'disconnected') {
+          if (!session.disconnectTimer) {
+            session.disconnectTimer = setTimeout(() => {
+              delete session.disconnectTimer;
+              if (activeSessions.get(device.deviceId) !== session) return;
+              if (pc.iceConnectionState === 'disconnected' || pc.connectionState === 'disconnected') {
+                closePeerSession(device.deviceId);
+              }
+            }, 3500);
+            (session.disconnectTimer as any).unref?.();
+          }
+        } else if (session.disconnectTimer) {
+          clearTimeout(session.disconnectTimer);
+          delete session.disconnectTimer;
+        }
+      };
+      pc.oniceconnectionstatechange = checkPcState;
+      pc.onconnectionstatechange = checkPcState;
 
       dc.onmessage = async (event) => {
         try {
@@ -223,17 +471,7 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
-      await new Promise<void>((resolve) => {
-        if (pc.iceGatheringState === 'complete') return resolve();
-        const check = () => {
-          if (pc.iceGatheringState === 'complete') {
-            pc.removeEventListener('icegatheringstatechange', check);
-            resolve();
-          }
-        };
-        pc.addEventListener('icegatheringstatechange', check);
-        setTimeout(() => { pc.removeEventListener('icegatheringstatechange', check); resolve(); }, 10000);
-      });
+      await waitForIceGathering(pc);
 
       const reply = device.service === PEER_SERVICE
         ? await exchangePeerOffer(device, pc.localDescription!)
@@ -249,11 +487,16 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
         const timer = setTimeout(() => { dc.removeEventListener('open', onOpen); reject(new Error('DataChannel open timeout')); }, timeoutMs);
       });
 
-      session.route = await inspectRoute(pc);
+      session.route = await inspectRoute(pc, dc);
       nextConnectionAttempt.delete(device.deviceId);
+      failureCounts.delete(device.deviceId);
       return dc;
     } catch (err) {
       if (activeSessions.get(device.deviceId) === owned) closePeerSession(device.deviceId);
+      const failures = (failureCounts.get(device.deviceId) || 0) + 1;
+      failureCounts.set(device.deviceId, failures);
+      const backoffMs = Math.min(12000, 1500 * 2 ** (failures - 1));
+      nextConnectionAttempt.set(device.deviceId, Date.now() + backoffMs);
       return null;
     } finally {
       const current = activeSessions.get(device.deviceId);
@@ -272,7 +515,7 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
     throw new Error('Relay discovery is disabled. Pair directly with the computer again.');
   }
   if (device.service.startsWith(DIRECT_PREFIX)) return directCommand(device, command, signal);
-  const directOnly = String(command.type).startsWith('workspace_') || command.directOnly === true;
+  const directOnly = command.directOnly === true;
   const id = crypto.randomUUID().replaceAll('-', '');
 
   // Fast path: WebRTC DataChannel
@@ -283,7 +526,7 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
       session = activeSessions.get(device.deviceId);
     }
     if (session?.dc && session.dc.readyState === 'open') {
-      if (directOnly && session.route !== 'direct_p2p') { session.route = await inspectRoute(session.pc); if (session.route !== 'direct_p2p') throw new Error('A verified direct peer route is required. Reconnect before sending workspace data.'); }
+      if (directOnly && session.route !== 'direct_p2p') { session.route = await inspectRoute(session.pc, session.dc); if (session.route !== 'direct_p2p') throw new Error('A verified direct peer route is required. Reconnect before sending workspace data.'); }
       try {
         const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
         signal?.throwIfAborted();
@@ -300,12 +543,12 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
           } catch (error) { clearTimeout(timer); session?.pending.delete(id); reject(error); }
         }), signal).finally(() => { const pending = session?.pending.get(id); if (pending) { clearTimeout(pending.timer); session?.pending.delete(id); } });
       } catch (error) {
-        if (signal?.aborted) throw error;
+        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
         // An application rejection is final. Never retry generation on another transport:
         // a missing response can mean the desktop already started the job.
-        if (directOnly) throw error;
         if (error instanceof RemoteCommandError || command.type === 'start_generation') throw error;
         closePeerSession(device.deviceId);
+        if (directOnly) throw error;
       }
     }
   }
@@ -326,7 +569,7 @@ export async function remoteCommand(device: RemoteDevice, command: Record<string
     if (result.payload) {
       const reply = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', result.payload);
       await api(device.service, `${path}/${id}`, device.deviceToken, undefined, 'DELETE');
-      if (reply.error) throw new Error(reply.error);
+      if (reply.error) throw new RemoteCommandError(reply.error);
       return reply;
     }
     await abortable(sleep(750), signal);
@@ -338,7 +581,7 @@ async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<
   const payload = await encrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'request', { ...command, sentAt: Date.now() });
   const secret = new Uint8Array(await sharedSecret(device.identity, device.desktopPublicKey));
   signal?.throwIfAborted();
-  let room: DiscoveryRoom | undefined;
+  let entry: PooledDiscoveryRoom | undefined;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resend: ReturnType<typeof setInterval> | undefined;
@@ -346,17 +589,26 @@ async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<
   try {
     const replyPayload = await abortable(new Promise<string>((resolve, reject) => {
       timer = setTimeout(() => reject(new Error('Desktop did not respond. Keep Genie 3D open and try again.')), timeoutMs);
-      void DiscoveryRoom.open(secret, `device:${device.deviceId}`, message => {
-        const sdpObj = message.sdp as Record<string, unknown> | undefined;
-        if (message.type === 'answer' && message.id === id && sdpObj && typeof sdpObj === 'object' && typeof sdpObj.rpc === 'string') {
-          resolve(sdpObj.rpc);
+      void acquirePooledRoom(device, secret).then(async ({ entry: acquired, room }) => {
+        if (finished || signal?.aborted) {
+          releaseRoomWaiter(device.deviceId, acquired, id);
+          if (signal?.aborted) closePooledRoom(device.deviceId, acquired);
+          return;
         }
-      }).then(async opened => {
-        if (finished) { opened.close(); return; }
-        room = opened;
-        const sendReq = () => room?.send({ type: 'offer', id, sdp: { rpc: payload } }).catch(() => {});
+        entry = acquired;
+        entry.waiters.set(id, message => {
+          const sdpObj = message.sdp as Record<string, unknown> | undefined;
+          if (message.type === 'answer' && message.id === id && sdpObj && typeof sdpObj === 'object' && typeof sdpObj.rpc === 'string') {
+            resolve(sdpObj.rpc);
+          }
+        });
+        const sendReq = () => room.send({ type: 'offer', id, sdp: { rpc: payload } }).catch(err => {
+          if (err instanceof Error && /too large/i.test(err.message)) reject(err);
+        });
         await sendReq();
+        if (finished || signal?.aborted) return;
         resend = setInterval(() => { void sendReq(); }, 2500);
+        (resend as any).unref?.();
       }).catch(reject);
     }), signal);
     const reply = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', replyPayload);
@@ -366,7 +618,11 @@ async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<
     finished = true;
     clearTimeout(timer);
     clearInterval(resend);
-    room?.close();
+    if (signal?.aborted) {
+      closePooledRoom(device.deviceId);
+    } else {
+      releaseRoomWaiter(device.deviceId, entry, id);
+    }
   }
 }
 
@@ -376,43 +632,116 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
   if (!file.size || file.size > MAX_IMAGE || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP image up to 32 MiB.');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const digest = toBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
-  const transfer = crypto.randomUUID();
+  const transfer = options.transferId || crypto.randomUUID();
+  const releaseTunnel = retainPeerTunnel(device);
 
   // Pre-connect direct WebRTC DataChannel if in browser environment
   if (typeof RTCPeerConnection !== 'undefined') {
     await abortable(connectDataChannel(device).catch(() => null), signal);
   }
-  const begin = () => remoteCommand(device, { type: 'begin', directOnly: options.directOnly === true, transfer, name: file.name, mime: file.type, size: bytes.length, digest }, false, signal);
+  const uploadMetadata = sanitizeUploadMetadata(options);
+  const begin = () => remoteCommand(device, { type: 'begin', directOnly: options.directOnly === true, transfer, name: file.name, mime: file.type, size: bytes.length, digest, ...uploadMetadata }, false, signal);
   let begun = false, committing = false;
   try {
-  begun = true; // A lost begin response may still have allocated a receiver buffer.
-  await begin();
-  let lastActivity = Date.now();
-  const dcOpen = activeSessions.get(device.deviceId)?.dc?.readyState === 'open';
-  const chunkSize = dcOpen ? CHUNK_SIZE : device.service === PEER_SERVICE ? 10 * 1024 : 384 * 1024;
-  for (let offset = 0;;) {
-    await abortable(options.waitUntilReady?.() || Promise.resolve(), signal);
+    begun = true; // A lost begin response may still have allocated a receiver buffer.
+    const beginRes = await begin();
+    let offset = Number.isInteger(beginRes?.offset) && beginRes.offset >= 0 && beginRes.offset <= bytes.length ? beginRes.offset : 0;
+    if (offset > 0) progress?.(Math.round(offset / bytes.length * 95));
+    let lastActivity = Date.now();
+    const retryDelays = [400, 1000, 2000];
+    while (offset < bytes.length) {
+      await abortable(options.waitUntilReady?.() || Promise.resolve(), signal);
+      signal?.throwIfAborted();
+      // Long pauses/suspension outlive the receiver's idle lease. Restart uncommitted data safely.
+      if (Date.now() - lastActivity > 150000) {
+        const restarted = await begin();
+        offset = Number.isInteger(restarted?.offset) && restarted.offset >= 0 && restarted.offset <= bytes.length ? restarted.offset : 0;
+        progress?.(Math.round(offset / bytes.length * 95));
+        lastActivity = Date.now();
+        if (offset >= bytes.length) break;
+      }
+      let sent = false;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const dcOpen = activeSessions.get(device.deviceId)?.dc?.readyState === 'open';
+        const chunkSize = dcOpen ? CHUNK_SIZE : device.service === PEER_SERVICE ? 12 * 1024 : 256 * 1024;
+        if (!dcOpen && device.service === PEER_SERVICE && typeof RTCPeerConnection !== 'undefined' && (nextConnectionAttempt.get(device.deviceId) || 0) <= Date.now()) {
+          void connectDataChannel(device, 6000).catch(() => null);
+        }
+        const slice = bytes.subarray(offset, offset + chunkSize);
+        const attemptedOffset = offset;
+        try {
+          const res = await remoteCommand(device, { type: 'chunk', directOnly: options.directOnly === true, transfer, offset: attemptedOffset, bytes: toBase64(slice) }, false, signal);
+          offset = Number.isInteger(res?.offset) && res.offset > attemptedOffset && res.offset <= bytes.length
+            ? res.offset
+            : Math.min(attemptedOffset + slice.length, bytes.length);
+          progress?.(Math.round(offset / bytes.length * 95));
+          lastActivity = Date.now();
+          sent = true;
+          break;
+        } catch (error) {
+          lastError = error;
+          if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+          if (error instanceof RemoteCommandError && error.message !== 'Transfer expired. Send the photo again.') throw error;
+          if (attempt >= 3) break;
+          closePeerSession(device.deviceId);
+          await abortable(sleep(retryDelays[attempt]), signal);
+          if (typeof RTCPeerConnection !== 'undefined') {
+            await abortable(connectDataChannel(device, 5000).catch(() => null), signal);
+          }
+          const resumed = await begin();
+          const resumedOffset = Number.isInteger(resumed?.offset) && resumed.offset >= 0 && resumed.offset <= bytes.length ? resumed.offset : attemptedOffset;
+          lastActivity = Date.now();
+          if (resumedOffset > attemptedOffset) {
+            offset = resumedOffset;
+            progress?.(Math.round(offset / bytes.length * 95));
+            sent = true;
+            break;
+          }
+          offset = resumedOffset;
+        }
+      }
+      if (!sent) throw lastError;
+    }
     signal?.throwIfAborted();
-    // Long pauses/suspension outlive the receiver's idle lease. Restart uncommitted data safely.
-    if (Date.now() - lastActivity > 150000) { await begin(); offset = 0; progress?.(0); }
-    if (offset >= bytes.length) break;
-    await remoteCommand(device, { type: 'chunk', directOnly: options.directOnly === true, transfer, offset, bytes: toBase64(bytes.subarray(offset, offset + chunkSize)) }, false, signal);
-    progress?.(Math.round(Math.min(offset + chunkSize, bytes.length) / bytes.length * 95));
-    offset += chunkSize; lastActivity = Date.now();
-  }
-  signal?.throwIfAborted();
-  options.onCommit?.(); committing = true;
-  // Receipt commits intake. Cancellation cannot retract a photo once finish was sent.
-  const receipt = await remoteCommand(device, { type: 'finish', directOnly: options.directOnly === true, transfer });
-  if (!receipt?.stored || receipt.transfer !== transfer) throw new Error('Desktop did not confirm this photo.');
-  progress?.(100);
-  return { transfer };
+    options.onCommit?.(); committing = true;
+    // Receipt commits intake. Cancellation cannot retract a photo once finish was sent.
+    let receipt: any;
+    const finishDelays = [400, 1000];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        receipt = await remoteCommand(device, { type: 'finish', directOnly: options.directOnly === true, transfer });
+        break;
+      } catch (error) {
+        if (error instanceof Error && /already submitted/i.test(error.message)) {
+          receipt = { stored: true, transfer };
+          break;
+        }
+        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+        if (error instanceof RemoteCommandError) throw error;
+        if (attempt >= 2) throw error;
+        closePeerSession(device.deviceId);
+        await sleep(finishDelays[attempt]);
+      }
+    }
+    if (!receipt?.stored || receipt.transfer !== transfer) throw new Error('Desktop did not confirm this photo.');
+    progress?.(100);
+    return { transfer };
   } catch (error) {
-    if (begun && !committing) {
+    if (signal?.aborted) {
+      releaseTunnel();
+      closePooledRoom(device.deviceId);
+    }
+    if (begun && !committing && (signal?.aborted || !options.transferId)) {
       const open = activeSessions.get(device.deviceId)?.dc?.readyState === 'open';
       await remoteCommand(device, { type: 'cancel_transfer', directOnly: options.directOnly === true, transfer }, !open, AbortSignal.timeout(2000)).catch(() => {});
     }
+    if (signal?.aborted) {
+      closePooledRoom(device.deviceId);
+    }
     throw error;
+  } finally {
+    releaseTunnel();
   }
 }
 
@@ -458,7 +787,7 @@ export async function requestPeerPairing(code: string, name: string, onNumber: (
 
 async function exchangePeerOffer(device: RemoteDevice, sdp: RTCSessionDescription): Promise<{ sdp: RTCSessionDescriptionInit }> {
   const secret = new Uint8Array(await sharedSecret(device.identity, device.desktopPublicKey));
-  let room: DiscoveryRoom | undefined;
+  let entry: PooledDiscoveryRoom | undefined;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resend: ReturnType<typeof setInterval> | undefined;
@@ -466,18 +795,30 @@ async function exchangePeerOffer(device: RemoteDevice, sdp: RTCSessionDescriptio
   try {
     return await new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(new Error('Desktop is offline or connection setup is blocked.')), 25000);
-      void DiscoveryRoom.open(secret, `device:${device.deviceId}`, message => {
-        if (message.type === 'answer' && message.id === id && message.sdp && typeof message.sdp === 'object' && !('rpc' in (message.sdp as any))) {
-          resolve({ sdp: message.sdp as RTCSessionDescriptionInit });
+      void acquirePooledRoom(device, secret).then(async ({ entry: acquired, room }) => {
+        if (finished) {
+          releaseRoomWaiter(device.deviceId, acquired, id);
+          return;
         }
-      }).then(async opened => {
-        if (finished) { opened.close(); return; }
-        room = opened;
-        const offer = () => room?.send({ type: 'offer', id, sdp: sdp.toJSON() }).catch(() => {});
-        await offer(); resend = setInterval(() => { void offer(); }, 2500);
+        entry = acquired;
+        entry.waiters.set(id, message => {
+          if (message.type === 'answer' && message.id === id && message.sdp && typeof message.sdp === 'object' && !('rpc' in (message.sdp as any))) {
+            resolve({ sdp: message.sdp as RTCSessionDescriptionInit });
+          }
+        });
+        const offer = () => room.send({ type: 'offer', id, sdp: sdp.toJSON() }).catch(() => {});
+        await offer();
+        if (finished) return;
+        resend = setInterval(() => { void offer(); }, 2500);
+        (resend as any).unref?.();
       }).catch(reject);
     });
-  } finally { finished = true; clearTimeout(timer); clearInterval(resend); room?.close(); }
+  } finally {
+    finished = true;
+    clearTimeout(timer);
+    clearInterval(resend);
+    releaseRoomWaiter(device.deviceId, entry, id);
+  }
 }
 
 
@@ -545,7 +886,7 @@ async function directCommand(device: RemoteDevice, command: Record<string, unkno
   try { result = await directRpc(device.service, { op: 'command', device: device.deviceId, id, payload }, signal, device.tlsPin); }
   catch (error) { directVerified.delete(device.deviceId); throw error; }
   const reply = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', result.payload);
-  if (reply.error) throw new Error(reply.error);
+  if (reply.error) throw new RemoteCommandError(reply.error);
   if (reply.connected === true) directVerified.add(device.deviceId);
   return reply;
 }

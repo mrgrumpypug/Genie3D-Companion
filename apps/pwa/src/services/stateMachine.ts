@@ -7,9 +7,12 @@ export class ConnectionStateMachine {
   private currentStatus: ConnectionStatus = 'unpaired';
   private pairedDevice: PairedDeviceRecord | null = null;
   private listeners: StateListener[] = [];
-  private heartbeatTimer: number | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private checkingHeartbeat = false;
   private lastFailure = '';
+  private removeEnvListeners: (() => void) | null = null;
+  private activeConnect: Promise<void> | null = null;
+  private connectingDevice: PairedDeviceRecord | null = null;
 
   constructor(initialDevice: PairedDeviceRecord | null) {
     if (initialDevice) {
@@ -17,6 +20,52 @@ export class ConnectionStateMachine {
       this.transition('paired_offline');
     } else {
       this.transition('unpaired');
+    }
+    this.ensureEnvironmentListeners();
+  }
+
+  private ensureEnvironmentListeners(): void {
+    if (this.removeEnvListeners) return;
+    const cleanups: Array<() => void> = [];
+    const reconnectIfNeeded = () => {
+      if (this.pairedDevice && (this.currentStatus === 'paired_offline' || this.currentStatus === 'reconnecting')) {
+        void this.connect();
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      const onOnline = () => reconnectIfNeeded();
+      window.addEventListener('online', onOnline);
+      cleanups.push(() => {
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('online', onOnline);
+        }
+      });
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onVisibility = () => {
+        if (typeof document !== 'undefined' && !document.hidden) reconnectIfNeeded();
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      cleanups.push(() => {
+        if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisibility);
+        }
+      });
+    }
+    const conn = typeof navigator !== 'undefined' ? (navigator as any)?.connection : undefined;
+    if (conn && typeof conn.addEventListener === 'function') {
+      const onChange = () => reconnectIfNeeded();
+      conn.addEventListener('change', onChange);
+      cleanups.push(() => {
+        if (typeof conn.removeEventListener === 'function') {
+          conn.removeEventListener('change', onChange);
+        }
+      });
+    }
+    if (cleanups.length > 0) {
+      this.removeEnvListeners = () => {
+        for (const cleanup of cleanups) cleanup();
+      };
     }
   }
 
@@ -45,8 +94,9 @@ export class ConnectionStateMachine {
 
   public setPairedDevice(device: PairedDeviceRecord): void {
     this.pairedDevice = device;
+    this.ensureEnvironmentListeners();
     this.transition('paired_offline');
-    this.connect();
+    void this.connect();
   }
 
   public async connect(): Promise<void> {
@@ -54,26 +104,51 @@ export class ConnectionStateMachine {
       this.transition('unpaired');
       return;
     }
+    this.ensureEnvironmentListeners();
+    if (this.activeConnect && this.connectingDevice === this.pairedDevice) {
+      return this.activeConnect;
+    }
 
+    const device = this.pairedDevice;
+    this.connectingDevice = device;
+    const run = this.runConnect(device).finally(() => {
+      if (this.activeConnect === run) {
+        this.activeConnect = null;
+        this.connectingDevice = null;
+      }
+    });
+    this.activeConnect = run;
+    return run;
+  }
+
+  private async runConnect(device: PairedDeviceRecord): Promise<void> {
     this.transition('connecting');
     try {
       this.transition('authenticating');
-      const isAlive = await ApiService.verifyHeartbeat(this.pairedDevice, message => { this.lastFailure = message; });
+      const isAlive = await ApiService.verifyHeartbeat(device, message => { this.lastFailure = message; });
+      if (this.pairedDevice !== device) return;
       if (isAlive) {
         this.lastFailure = '';
-        this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');
+        this.transition(device.remote ? 'connected_remote' : 'connected_local');
         this.startHeartbeat();
       } else {
-        this.transition('paired_offline', this.lastFailure || (this.pairedDevice.remote ? 'Computer has not answered the secure connection check' : 'Desktop unreachable on local network'));
-        if (this.pairedDevice.remote) this.startHeartbeat();
+        this.transition('paired_offline', this.lastFailure || (device.remote ? 'Computer has not answered the secure connection check' : 'Desktop unreachable on local network'));
+        this.startHeartbeat();
       }
-    } catch {
-      this.transition('connection_failed', 'Network request failed');
+    } catch (error) {
+      if (this.pairedDevice !== device) return;
+      this.lastFailure = error instanceof Error ? error.message : 'Network request failed';
+      this.transition('paired_offline', this.lastFailure);
+      this.startHeartbeat();
     }
   }
 
   public disconnect(): void {
     this.stopHeartbeat();
+    this.removeEnvListeners?.();
+    this.removeEnvListeners = null;
+    this.activeConnect = null;
+    this.connectingDevice = null;
     if (this.pairedDevice) {
       this.transition('paired_offline');
     } else {
@@ -83,7 +158,8 @@ export class ConnectionStateMachine {
 
   private startHeartbeat(): void {
     this.stopHeartbeat();
-    this.heartbeatTimer = window.setInterval(async () => {
+    const setTimer = typeof window !== 'undefined' && typeof window.setInterval === 'function' ? window.setInterval : setInterval;
+    this.heartbeatTimer = setTimer(async () => {
       if (!this.pairedDevice || this.checkingHeartbeat) return;
       this.checkingHeartbeat = true;
       const device = this.pairedDevice;
@@ -95,13 +171,12 @@ export class ConnectionStateMachine {
           this.transition('reconnecting', this.lastFailure || 'Lost heartbeat from desktop');
         } else if (this.currentStatus === 'reconnecting') {
           this.transition('paired_offline', this.lastFailure || 'Desktop offline');
-          if (!this.pairedDevice.remote) this.stopHeartbeat();
         } else if (this.currentStatus === 'paired_offline') {
           this.transition('paired_offline', this.lastFailure || 'Computer has not answered the secure connection check');
         }
       } else {
         this.lastFailure = '';
-        if (this.currentStatus === 'reconnecting' || (this.pairedDevice.remote && this.currentStatus === 'paired_offline')) {
+        if (this.currentStatus === 'reconnecting' || this.currentStatus === 'paired_offline') {
           this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');
         } else if (this.currentStatus === 'connected_remote') {
           this.transition('connected_remote');

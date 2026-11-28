@@ -39,7 +39,7 @@ function setup(t) {
       if (command.type === 'start_generation') return { jobId: 'actual-command-job' };
       return { jobId: command.jobId, state: 'running', progressPercent: 37.5 };
     },
-    upload: async (device, file, progress) => { calls.push({ device, file }); progress?.(100); return { transfer: 'verified-receipt' }; },
+    upload: async (device, file, progress, options) => { calls.push({ device, file, options }); progress?.(100); return { transfer: 'verified-receipt' }; },
   };
   t.after(() => { globalThis.window = originalWindow; globalThis.__pwaTransport = originalDriver; globalThis.clearInterval = originalClear; });
   return { calls, setOnline(value) { online = value; }, tick: async () => { for (const callback of [...timers.values()]) await callback(); } };
@@ -77,4 +77,80 @@ test('direct HTTPS still delegates, unsupported old broker records remain offlin
     await assert.rejects(ApiService.uploadImage(device, '', new File(['x'], 'x.jpg'), ''), /Pair|unsupported|disabled/i);
   }
   assert.equal(control.calls.length, count);
+});
+
+test('heartbeat and upload do not pass directOnly: true so cellular tunnel works and transferId forwards', async t => {
+  const control = setup(t);
+  const device = record('peer://genie3d-v1');
+  assert.equal(await ApiService.verifyHeartbeat(device), true);
+  const pingCall = control.calls.find(c => c.command?.type === 'ping');
+  assert.ok(pingCall);
+  assert.notEqual(pingCall.command.directOnly, true);
+
+  const file = new File(['photo'], 'cell.jpg', { type: 'image/jpeg' });
+  await ApiService.uploadImage(device, 'session', file, 'hash', undefined, { transferId: 'tx-cellular-1' });
+  const uploadCall = control.calls.find(c => c.file === file);
+  assert.ok(uploadCall);
+  assert.notEqual(uploadCall.options?.directOnly, true);
+  assert.equal(uploadCall.options?.transferId, 'tx-cellular-1');
+});
+
+test('network exception in connect() transitions to paired_offline (never stuck in connection_failed) and auto-recovers', async t => {
+  const control = setup(t);
+  const device = record('peer://genie3d-v1');
+  const originalVerify = ApiService.verifyHeartbeat;
+  let throwOnConnect = true;
+  ApiService.verifyHeartbeat = async (...args) => {
+    if (throwOnConnect) throw new Error('Network request failed');
+    return originalVerify(...args);
+  };
+  t.after(() => { ApiService.verifyHeartbeat = originalVerify; });
+
+  const machine = new ConnectionStateMachine(device);
+  t.after(() => machine.disconnect());
+  const seen = [];
+  let lastMessage;
+  machine.addListener((status, message) => { seen.push(status); lastMessage = message; });
+
+  await machine.connect();
+  assert.equal(machine.getStatus(), 'paired_offline');
+  assert.equal(seen.includes('connection_failed'), false);
+  assert.equal(lastMessage, 'Network request failed');
+
+  throwOnConnect = false;
+  control.setOnline(true);
+  await control.tick();
+  assert.equal(machine.getStatus(), 'connected_remote');
+  assert.equal(lastMessage, undefined);
+});
+
+test('environment online and visibilitychange listeners reconnect from paired_offline and clean up on disconnect', async t => {
+  const control = setup(t);
+  const windowListeners = new Map();
+  const docListeners = new Map();
+  const originalDoc = globalThis.document;
+  globalThis.window.addEventListener = (type, fn) => windowListeners.set(type, fn);
+  globalThis.window.removeEventListener = (type, fn) => { if (windowListeners.get(type) === fn) windowListeners.delete(type); };
+  globalThis.document = {
+    hidden: false,
+    addEventListener: (type, fn) => docListeners.set(type, fn),
+    removeEventListener: (type, fn) => { if (docListeners.get(type) === fn) docListeners.delete(type); },
+  };
+  t.after(() => { globalThis.document = originalDoc; });
+
+  const device = record('peer://genie3d-v1');
+  const machine = new ConnectionStateMachine(device);
+  control.setOnline(false);
+  await machine.connect();
+  assert.equal(machine.getStatus(), 'paired_offline');
+
+  control.setOnline(true);
+  await windowListeners.get('online')?.();
+  // Wait microtasks for async connect() triggered by event listener
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(machine.getStatus(), 'connected_remote');
+
+  machine.disconnect();
+  assert.equal(windowListeners.size, 0);
+  assert.equal(docListeners.size, 0);
 });

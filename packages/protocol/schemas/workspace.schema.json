@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GenieWorkspaceSnapshot",
+  "type": "object",
+  "required": [
+    "protocol",
+    "revision",
+    "project",
+    "mode",
+    "stage",
+    "prompt",
+    "inputs",
+    "fields",
+    "actions",
+    "notice",
+    "busy"
+  ],
+  "properties": {
+    "protocol": { "type": "integer", "const": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "project": { "type": "string" },
+    "mode": { "type": "string" },
+    "stage": { "type": "string" },
+    "prompt": { "type": "string" },
+    "inputs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/WorkspaceInput" }
+    },
+    "fields": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/WorkspaceField" }
+    },
+    "actions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/WorkspaceAction" }
+    },
+    "notice": { "type": "string" },
+    "busy": { "type": "boolean" },
+    "download": { "$ref": "#/$defs/WorkspaceDownload" },
+    "job": { "$ref": "#/$defs/WorkspaceJob" },
+    "preview3d": { "$ref": "#/$defs/Preview3DMetadata" }
+  },
+  "$defs": {
+    "PreviewEditState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pitchDeg",
+        "yawDeg",
+        "rollDeg",
+        "autoLeveled",
+        "textures",
+        "wireframe",
+        "spin",
+        "lighting",
+        "materialPreset"
+      ],
+      "properties": {
+        "pitchDeg": { "type": "number", "minimum": -360, "maximum": 360 },
+        "yawDeg": { "type": "number", "minimum": -360, "maximum": 360 },
+        "rollDeg": { "type": "number", "minimum": -360, "maximum": 360 },
+        "autoLeveled": { "type": "boolean" },
+        "textures": { "type": "boolean" },
+        "wireframe": { "type": "boolean" },
+        "spin": { "type": "boolean" },
+        "lighting": { "type": "string", "enum": ["studio", "soft", "dramatic"] },
+        "materialPreset": { "type": "string", "enum": ["original", "clay", "matte", "gloss"] },
+        "tintHex": {
+          "type": ["string", "null"],
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      }
+    },
+    "Preview3DMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "revision", "sha256", "size", "triangles", "format", "editState"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "revision": { "type": "integer", "minimum": 0 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "size": { "type": "integer", "minimum": 1, "maximum": 3670016 },
+        "triangles": { "type": "integer", "minimum": 0 },
+        "format": { "type": "string", "const": "glb" },
+        "maxEdgePx": { "type": "integer", "minimum": 1 },
+        "editState": { "$ref": "#/$defs/PreviewEditState" }
+      }
+    },
+    "PreviewEditPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "rotate_x",
+            "rotate_y",
+            "rotate_z",
+            "auto_level",
+            "reset_orientation",
+            "toggle_textures",
+            "toggle_wireframe",
+            "toggle_spin",
+            "set_lighting",
+            "set_material"
+          ]
+        },
+        "degrees": { "type": "number", "minimum": -360, "maximum": 360 },
+        "enabled": { "type": "boolean" },
+        "lighting": { "type": "string", "enum": ["studio", "soft", "dramatic"] },
+        "materialPreset": { "type": "string", "enum": ["original", "clay", "matte", "gloss"] },
+        "tintHex": {
+          "type": ["string", "null"],
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "op": { "enum": ["rotate_x", "rotate_y", "rotate_z"] } }
+          },
+          "then": { "required": ["degrees"] }
+        },
+        {
+          "if": {
+            "properties": { "op": { "const": "set_lighting" } }
+          },
+          "then": { "required": ["lighting"] }
+        },
+        {
+          "if": {
+            "properties": { "op": { "const": "set_material" } }
+          },
+          "then": { "required": ["materialPreset"] }
+        }
+      ]
+    },
+    "WorkspaceInput": {
+      "type": "object",
+      "required": ["id", "name", "selected", "role", "order"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "selected": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["staged", "proposal", "result", "received"] },
+        "preview": { "type": "string" },
+        "previewData": { "type": "string" },
+        "order": { "type": "integer" }
+      }
+    },
+    "WorkspaceField": {
+      "type": "object",
+      "required": ["id", "label", "value"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "value": { "type": ["string", "number", "boolean"] },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" }
+            }
+          }
+        },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "step": { "type": "number" },
+        "readOnly": { "type": "boolean" }
+      }
+    },
+    "WorkspaceAction": {
+      "type": "object",
+      "required": ["id", "label", "enabled"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "reason": { "type": "string" }
+      }
+    },
+    "WorkspaceDownload": {
+      "type": "object",
+      "required": ["id", "name", "size", "sha256"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "size": { "type": "integer", "minimum": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    "WorkspaceJob": {
+      "type": "object",
+      "required": ["id", "state"],
+      "properties": {
+        "id": { "type": "string" },
+        "state": { "type": "string" },
+        "progress": { "type": "number" },
+        "stage": { "type": "string" },
+        "error": { "type": "string" }
+      }
+    },
+    "WorkspaceCommand": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "workspace_get",
+            "workspace_edit",
+            "workspace_action",
+            "workspace_asset",
+            "workspace_download",
+            "workspace_preview_3d",
+            "workspace_projects",
+            "workspace_open_project",
+            "workspace_new_project",
+            "workspace_media_list"
+          ]
+        },
+        "revision": { "type": "string" },
+        "operationId": { "type": "string" },
+        "selectedIds": { "type": "array", "items": { "type": "string" } },
+        "field": { "type": "string" },
+        "value": {},
+        "action": { "type": "string" },
+        "asset": { "type": "string" },
+        "offset": { "type": "integer", "minimum": 0 },
+        "id": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "length": { "type": "integer", "minimum": 1, "maximum": 24576 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 40 },
+        "query": { "type": "string" },
+        "kind": { "type": "string", "enum": ["all", "image", "mesh", "concept"] },
+        "projectId": { "type": "string" },
+        "name": { "type": "string" },
+        "mode": { "type": "string" }
+      }
+    },
+    "WorkspaceProjectsReply": {
+      "type": "object",
+      "required": ["projects", "total", "offset", "limit", "hasMore"],
+      "properties": {
+        "projects": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "updatedAt", "photoCount"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "updatedAt": { "type": "string" },
+              "photoCount": { "type": "integer", "minimum": 0 },
+              "stage": { "type": "string" },
+              "mode": { "type": "string" },
+              "hasPreview3d": { "type": "boolean" },
+              "isActive": { "type": "boolean" },
+              "thumbnailAsset": { "type": "string" }
+            }
+          }
+        },
+        "total": { "type": "integer", "minimum": 0 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 40 },
+        "hasMore": { "type": "boolean" }
+      }
+    },
+    "WorkspaceMediaListReply": {
+      "type": "object",
+      "required": ["items", "total", "offset", "limit", "hasMore"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "kind", "createdAt"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "kind": { "type": "string", "enum": ["image", "mesh", "concept"] },
+              "createdAt": { "type": "string" },
+              "size": { "type": "integer", "minimum": 0 },
+              "preview": { "type": "string" },
+              "previewData": { "type": "string" },
+              "selected": { "type": "boolean" }
+            }
+          }
+        },
+        "total": { "type": "integer", "minimum": 0 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 40 },
+        "hasMore": { "type": "boolean" }
+      }
+    },
+    "UploadImageMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uploadMode": { "type": "string", "enum": ["compressed", "original"] },
+        "originalWidth": { "type": "integer", "minimum": 0 },
+        "originalHeight": { "type": "integer", "minimum": 0 },
+        "originalBytes": { "type": "integer", "minimum": 0 },
+        "encodedWidth": { "type": "integer", "minimum": 0 },
+        "encodedHeight": { "type": "integer", "minimum": 0 },
+        "encodedBytes": { "type": "integer", "minimum": 0 },
+        "exifBaked": { "type": "boolean" }
+      }
+    }
+  }
+}

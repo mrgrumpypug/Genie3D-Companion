@@ -1,6 +1,7 @@
 name: Genie3DCompanion
 options:
   bundleIdPrefix: com.genie3d
+  createIntermediateGroups: true
   deploymentTarget:
     iOS: 17.0
   xcodeVersion: "26.0"
@@ -9,6 +10,11 @@ settings:
   CODE_SIGNING_ALLOWED: NO
   CODE_SIGNING_REQUIRED: NO
 
+packages:
+  GLTFKit2:
+    url: https://github.com/warrenm/GLTFKit2.git
+    from: "0.5.15"
+
 targets:
   Genie3DCompanion:
     type: application
@@ -16,6 +22,13 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Genie3DCompanion
+        excludes:
+          - "Info.plist"
+          - "PeerAssets/**"
+          - "**/.gitkeep"
+      - path: Genie3DCompanion/PeerAssets
+        type: folder
+        buildPhase: resources
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.genie3d.companion
       INFOPLIST_FILE: Genie3DCompanion/Info.plist
@@ -24,16 +37,24 @@ targets:
       ENABLE_BITCODE: NO
       SWIFT_OPTIMIZATION_LEVEL: "-O"
     dependencies:
+      - package: GLTFKit2
+        product: GLTFKit2
       - sdk: ARKit.framework
       - sdk: SceneKit.framework
       - sdk: AVFoundation.framework
       - sdk: CryptoKit.framework
+      - sdk: Network.framework
+      - sdk: ImageIO.framework
 
   Genie3DCompanionTests:
     type: bundle.unit-test
     platform: iOS
+    deploymentTarget: "17.0"
     sources:
       - path: Genie3DCompanionTests
+    settings:
+      SWIFT_VERSION: "5.9"
+      GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: Genie3DCompanion
 
@@ -44,6 +65,7 @@ targets:
     sources:
       - path: Genie3DCompanionUITests
     settings:
+      SWIFT_VERSION: "5.9"
       GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: Genie3DCompanion
@@ -55,4 +77,5 @@ schemes:
         Genie3DCompanion: all
     test:
       targets:
+        - Genie3DCompanionTests
         - Genie3DCompanionUITests
