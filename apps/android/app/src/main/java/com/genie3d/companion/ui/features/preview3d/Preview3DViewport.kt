@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Rotate90DegreesCcw
 import androidx.compose.material.icons.filled.RotateRight
-import androidx.compose.material.icons.filled.ThreeDRotation
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -825,7 +824,7 @@ fun Preview3DViewport(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ThreeDRotation,
+                        imageVector = Icons.Default.ViewInAr,
                         contentDescription = null,
                         tint = GenieTokens.AccentBlueLight,
                         modifier = Modifier.size(28.dp),
@@ -865,7 +864,7 @@ fun Preview3DViewport(
                 ) {
                     PreviewToolbarPill(
                         label = "Orient",
-                        icon = Icons.Default.ThreeDRotation,
+                        icon = Icons.Default.ViewInAr,
                         selected = activeSheet == ActivePreviewSheet.ORIENT,
                         enabled = preview3d != null,
                         onClick = { activeSheet = ActivePreviewSheet.ORIENT },
