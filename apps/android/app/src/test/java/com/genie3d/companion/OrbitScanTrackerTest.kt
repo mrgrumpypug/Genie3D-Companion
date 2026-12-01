@@ -80,7 +80,8 @@ class OrbitScanTrackerTest {
         assertEquals(36, tracker.coveredSectors.size)
         assertEquals(1f, tracker.progress, 0.0001f)
         assertTrue(tracker.isComplete)
-        assertTrue(captures >= 25)
+        // 10° steps with 12° minAngleDelta trigger every 2nd step across 30 steps -> 15 captures
+        assertEquals(15, captures)
 
         // Reset clears coverage and allows re-triggering at 0 deg
         tracker.reset()
