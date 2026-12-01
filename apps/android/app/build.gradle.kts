@@ -12,8 +12,8 @@ android {
         applicationId = "com.genie3d.companion"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "2.0.0-alpha"
+        versionCode = 2
+        versionName = "3.0.0-beta.1"
         val pairingUrl = providers.gradleProperty("geniePairingServiceUrl").orElse("").get()
         require(!pairingUrl.contains('"') && !pairingUrl.contains('\\') && !pairingUrl.contains('\n'))
         buildConfigField("String", "PAIRING_SERVICE_URL", "\"$pairingUrl\"")

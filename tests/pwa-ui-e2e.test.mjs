@@ -194,6 +194,15 @@ async function resolveChromiumExecutable(pw) {
   return undefined;
 }
 
+async function waitForCondition(predicate, timeoutMs = 10000, intervalMs = 50) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
+}
+
 test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch mask, compression + buried toggle, and cached Three.js 3D preview', async t => {
   const pw = await loadPlaywright();
   assert.ok(pw, 'Playwright must be available in environment to verify built PWA UI.');
@@ -530,7 +539,7 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
     buffer: Buffer.from(pngBuffer),
   });
   await page.waitForFunction(() => document.querySelectorAll('.queue-item').length >= 1);
-  await page.waitForTimeout(350);
+  await waitForCondition(() => uploadBegins.length >= 1);
   assert.equal(uploadBegins.length, 1);
   assert.equal(uploadBegins[0].uploadMode, 'compressed');
   assert.equal(uploadBegins[0].originalWidth, 3200);
@@ -551,7 +560,7 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
     mimeType: 'image/png',
     buffer: Buffer.from(pngBuffer),
   });
-  await page.waitForTimeout(350);
+  await waitForCondition(() => uploadBegins.length >= 2);
   assert.equal(uploadBegins.length, 2);
   assert.equal(uploadBegins[1].uploadMode, 'original');
   assert.equal(uploadBegins[1].encodedWidth, 3200);
