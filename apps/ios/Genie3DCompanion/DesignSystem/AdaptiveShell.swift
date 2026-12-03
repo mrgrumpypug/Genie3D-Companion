@@ -35,6 +35,7 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
     @ObservedObject private var workspaceModel = DesktopWorkspaceModel.shared
     @ObservedObject private var networkService = NetworkService.shared
     @State private var selectedTab: Int = 0
+    @State private var projectsScope: ProjectsView.Scope = .projects
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var isSidebarOpen: Bool = false
     @State private var showPairingSheet: Bool = false
@@ -63,7 +64,7 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
 
     private var compactTabShell: some View {
         GeometryReader { proxy in
-            let drawerWidth = min(310, proxy.size.width * 0.84)
+            let drawerWidth = min(336, proxy.size.width * 0.86)
 
             ZStack(alignment: .leading) {
                 TabView(selection: $selectedTab) {
@@ -86,7 +87,7 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
                         }
                         .tag(CompanionSection.capture.rawValue)
 
-                    ProjectsView(selectedTab: $selectedTab)
+                    ProjectsView(selectedTab: $selectedTab, scope: $projectsScope)
                         .safeAreaInset(edge: .bottom) {
                             miniPlayerInset
                         }
@@ -112,7 +113,7 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
                 }
 
                 if isSidebarOpen {
-                    Color.black.opacity(0.55)
+                    Color.black.opacity(0.45)
                         .ignoresSafeArea()
                         .onTapGesture { closeSidebar() }
                         .transition(.opacity)
@@ -121,9 +122,14 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
                     SidebarDrawerView(
                         selectedTab: $selectedTab,
                         onClose: { closeSidebar() },
-                        onOpenPairing: { showPairingSheet = true }
+                        onOpenPairing: { showPairingSheet = true },
+                        onOpenMediaLibrary: {
+                            projectsScope = .media
+                            selectedTab = CompanionSection.projects.rawValue
+                        }
                     )
                     .frame(width: drawerWidth)
+                    .shadow(color: .black.opacity(0.6), radius: 28, x: 8, y: 0)
                     .transition(.move(edge: .leading))
                     .zIndex(2)
                 }
@@ -246,7 +252,7 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
                 case .capture:
                     CaptureView()
                 case .projects:
-                    ProjectsView(selectedTab: $selectedTab)
+                    ProjectsView(selectedTab: $selectedTab, scope: $projectsScope)
                 case .activity:
                     TransfersView(selectedTab: $selectedTab)
                 case .settings:

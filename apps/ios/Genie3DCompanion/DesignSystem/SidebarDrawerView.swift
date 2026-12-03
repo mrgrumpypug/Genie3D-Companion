@@ -7,210 +7,393 @@ import SwiftUI
     @Binding var selectedTab: Int
     let onClose: () -> Void
     let onOpenPairing: () -> Void
+    let onOpenMediaLibrary: (() -> Void)?
 
+    @AppStorage("genie.pinned_project_ids") private var pinnedIdsRaw: String = ""
     @State private var searchQuery = ""
+    @State private var isSearching = false
+    @State private var showAllPinned = false
     @State private var showNewProjectAlert = false
     @State private var newProjectName = ""
+    @FocusState private var searchFocused: Bool
+
+    #if DEBUG
+    @State private var fixtureProjects: [WorkspaceProjectSummary] = []
+    @State private var fixturePinnedIds: Set<String> = []
+    #endif
 
     public init(
         selectedTab: Binding<Int>,
         onClose: @escaping () -> Void,
-        onOpenPairing: @escaping () -> Void
+        onOpenPairing: @escaping () -> Void,
+        onOpenMediaLibrary: (() -> Void)? = nil
     ) {
         _selectedTab = selectedTab
         self.onClose = onClose
         self.onOpenPairing = onOpenPairing
+        self.onOpenMediaLibrary = onOpenMediaLibrary
+    }
+
+    private var isSidebarFixtureActive: Bool {
+        #if DEBUG
+        return !fixtureProjects.isEmpty
+        #else
+        return false
+        #endif
+    }
+
+    private var allProjects: [WorkspaceProjectSummary] {
+        #if DEBUG
+        if !fixtureProjects.isEmpty { return fixtureProjects }
+        #endif
+        return workspaceModel.projects
+    }
+
+    private var pinnedIdSet: Set<String> {
+        #if DEBUG
+        if !fixtureProjects.isEmpty { return fixturePinnedIds }
+        #endif
+        return Set(pinnedIdsRaw.split(separator: ",").map(String.init).filter { !$0.isEmpty })
+    }
+
+    private func isPinned(_ id: String) -> Bool {
+        pinnedIdSet.contains(id)
+    }
+
+    private func togglePin(_ id: String) {
+        #if DEBUG
+        if !fixtureProjects.isEmpty {
+            if fixturePinnedIds.contains(id) {
+                fixturePinnedIds.remove(id)
+            } else {
+                fixturePinnedIds.insert(id)
+            }
+            return
+        }
+        #endif
+        var current = pinnedIdSet
+        if current.contains(id) {
+            current.remove(id)
+        } else {
+            current.insert(id)
+        }
+        pinnedIdsRaw = current.sorted().joined(separator: ",")
     }
 
     private var filteredProjects: [WorkspaceProjectSummary] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { return workspaceModel.projects }
-        return workspaceModel.projects.filter { $0.name.localizedCaseInsensitiveContains(q) }
+        if q.isEmpty { return allProjects }
+        return allProjects.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    private var pinnedProjects: [WorkspaceProjectSummary] {
+        filteredProjects.filter { isPinned($0.id) }
+    }
+
+    private var unpinnedProjects: [WorkspaceProjectSummary] {
+        filteredProjects.filter { !isPinned($0.id) }
+    }
+
+    private var visiblePinnedProjects: [WorkspaceProjectSummary] {
+        if showAllPinned || pinnedProjects.count <= 3 {
+            return pinnedProjects
+        }
+        return Array(pinnedProjects.prefix(3))
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Search + New project header
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.subheadline)
-                        .foregroundStyle(GenieTokens.Colors.textMuted)
-                    TextField("Search projects", text: $searchQuery)
-                        .font(.subheadline)
-                        .foregroundStyle(GenieTokens.Colors.textPrimary)
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-                .background(GenieTokens.Colors.bgPanel, in: Capsule())
-                .overlay(Capsule().stroke(GenieTokens.Colors.borderSubtle, lineWidth: 1))
-
-                Button {
-                    if networkService.connectionState.isConnected {
-                        showNewProjectAlert = true
-                    } else {
-                        onClose()
-                        onOpenPairing()
-                    }
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(GenieTokens.Colors.textPrimary)
-                        .frame(width: 40, height: 40)
-                        .background(GenieTokens.Colors.bgPanel, in: Circle())
-                        .overlay(Circle().stroke(GenieTokens.Colors.borderSubtle, lineWidth: 1))
-                }
-                .frame(minWidth: GenieTokens.Layout.minTouchTarget, minHeight: GenieTokens.Layout.minTouchTarget)
-                .accessibilityLabel("New project")
+        ZStack(alignment: .bottom) {
+            // Full-bleed obsidian canvas with subtle right-anchored atmospheric glow
+            ZStack {
+                Color(hex: 0x050508).ignoresSafeArea()
+                RadialGradient(
+                    colors: [
+                        Color(hex: 0x0E3A54).opacity(0.38),
+                        Color(hex: 0x091A2B).opacity(0.16),
+                        .clear
+                    ],
+                    center: UnitPoint(x: 0.90, y: 0.34),
+                    startRadius: 10,
+                    endRadius: 280
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    // Quick workspace sections
+            // Main scrollable typography-first navigation & projects list
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Compact desktop-parity quick links
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(CompanionSection.allCases) { section in
-                            let active = selectedTab == section.rawValue
-                            Button {
-                                selectedTab = section.rawValue
-                                onClose()
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: section.systemImage)
-                                        .font(.subheadline)
-                                        .foregroundStyle(active ? GenieTokens.Colors.blueLight : GenieTokens.Colors.textSecondary)
-                                        .frame(width: 20)
-                                    Text(section.title)
-                                        .font(.subheadline.weight(active ? .semibold : .medium))
-                                        .foregroundStyle(active ? GenieTokens.Colors.textPrimary : GenieTokens.Colors.textSecondary)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-                                .background(
-                                    active ? GenieTokens.Colors.bgElevated.opacity(0.8) : .clear,
-                                    in: RoundedRectangle(cornerRadius: GenieTokens.Radius.row, style: .continuous)
-                                )
+                        quickNavRow(
+                            title: "Workspace",
+                            systemImage: "square.grid.2x2",
+                            active: selectedTab == CompanionSection.workspace.rawValue,
+                            identifier: "drawer-nav-workspace"
+                        ) {
+                            selectedTab = CompanionSection.workspace.rawValue
+                            onClose()
+                        }
+
+                        quickNavRow(
+                            title: "Media Library",
+                            systemImage: "photo.on.rectangle",
+                            active: false,
+                            identifier: "drawer-nav-media"
+                        ) {
+                            if let onOpenMediaLibrary {
+                                onOpenMediaLibrary()
+                            } else {
+                                selectedTab = CompanionSection.projects.rawValue
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("drawer-nav-\(section.title.lowercased())")
+                            onClose()
+                        }
+
+                        quickNavRow(
+                            title: "Capture",
+                            systemImage: "viewfinder",
+                            active: selectedTab == CompanionSection.capture.rawValue,
+                            identifier: "drawer-nav-capture"
+                        ) {
+                            selectedTab = CompanionSection.capture.rawValue
+                            onClose()
                         }
                     }
 
-                    // Projects list
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Projects")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(GenieTokens.Colors.textMuted)
-                            .padding(.horizontal, 12)
+                    // Pinned section (shown when pinned projects exist)
+                    if !pinnedProjects.isEmpty {
+                        sectionHeader("Pinned")
+                            .padding(.top, 24)
+                            .padding(.bottom, 6)
 
-                        if filteredProjects.isEmpty {
-                            Text(networkService.currentDesktop == nil
-                                ? "Pair with desktop to sync projects."
-                                : (searchQuery.isEmpty ? "No projects yet." : "No matching projects."))
-                                .font(.caption)
-                                .foregroundStyle(GenieTokens.Colors.textMuted)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                        } else {
-                            ForEach(filteredProjects.prefix(15)) { project in
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(visiblePinnedProjects) { project in
+                                projectRow(project, pinned: true)
+                            }
+
+                            if pinnedProjects.count > 3 || isSidebarFixtureActive {
                                 Button {
-                                    Task {
-                                        await workspaceModel.openProject(id: project.id)
-                                        selectedTab = CompanionSection.workspace.rawValue
-                                        onClose()
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        if pinnedProjects.count > 3 {
+                                            showAllPinned.toggle()
+                                        } else {
+                                            selectedTab = CompanionSection.projects.rawValue
+                                            onClose()
+                                        }
                                     }
                                 } label: {
-                                    HStack(spacing: 10) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(project.name)
-                                                .font(.subheadline.weight(project.isActive == true ? .semibold : .regular))
-                                                .foregroundStyle(GenieTokens.Colors.textPrimary)
-                                                .lineLimit(1)
-                                            Text("\(project.photoCount) photos")
-                                                .font(.caption2)
-                                                .foregroundStyle(GenieTokens.Colors.textMuted)
-                                        }
-                                        Spacer()
-                                        if project.isActive == true {
-                                            Circle()
-                                                .fill(GenieTokens.Colors.statusOnline)
-                                                .frame(width: 7, height: 7)
-                                        }
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-                                    .background(
-                                        project.isActive == true ? GenieTokens.Colors.bgPanel.opacity(0.6) : .clear,
-                                        in: RoundedRectangle(cornerRadius: GenieTokens.Radius.row, style: .continuous)
-                                    )
+                                    Text(showAllPinned && pinnedProjects.count > 3 ? "Show less" : "See all")
+                                        .font(.system(size: 16, weight: .regular))
+                                        .foregroundStyle(GenieTokens.Colors.textMuted)
+                                        .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget, alignment: .leading)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                     }
+
+                    // Projects section (matches desktop Project Hub & reference Chats list)
+                    sectionHeader("Projects")
+                        .padding(.top, 24)
+                        .padding(.bottom, 6)
+
+                    if !unpinnedProjects.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(unpinnedProjects.prefix(16)) { project in
+                                projectRow(project, pinned: false)
+                            }
+
+                            Button {
+                                selectedTab = CompanionSection.projects.rawValue
+                                onClose()
+                            } label: {
+                                Text("See all")
+                                    .font(.system(size: 16, weight: .regular))
+                                    .foregroundStyle(GenieTokens.Colors.textMuted)
+                                    .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else if networkService.currentDesktop == nil && !isSidebarFixtureActive {
+                        Button {
+                            onClose()
+                            onOpenPairing()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "link")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(GenieTokens.Colors.blueLight)
+                                Text("Pair with desktop to sync projects")
+                                    .font(.system(size: 16, weight: .regular))
+                                    .foregroundStyle(GenieTokens.Colors.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text(searchQuery.isEmpty ? "No projects yet" : "No matching projects")
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(GenieTokens.Colors.textMuted)
+                            .padding(.vertical, 8)
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 22)
+                .padding(.top, 18)
+                .padding(.bottom, 132)
             }
 
-            Divider()
-                .overlay(GenieTokens.Colors.borderSubtle)
+            // Top soft scroll fade
+            VStack {
+                LinearGradient(
+                    colors: [
+                        Color(hex: 0x050508),
+                        Color(hex: 0x050508).opacity(0.82),
+                        .clear
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 52)
+                .ignoresSafeArea(edges: .top)
+                Spacer()
+            }
+            .allowsHitTesting(false)
 
-            // Footer: active mini-player + consolidated pairing / settings row
+            // Bottom soft scroll fade
+            LinearGradient(
+                colors: [
+                    .clear,
+                    Color(hex: 0x050508).opacity(0.86),
+                    Color(hex: 0x050508)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 140)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+
+            // Floating bottom Liquid Glass dock
             VStack(spacing: 10) {
                 GenerationMiniPlayer(selectedTab: $selectedTab)
 
-                HStack(spacing: 10) {
-                    Button {
-                        onClose()
-                        onOpenPairing()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Circle()
-                                .fill(statusDotColor)
-                                .frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(networkService.currentDesktop?.name ?? "Pair with desktop")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(GenieTokens.Colors.textPrimary)
-                                    .lineLimit(1)
-                                Text(networkService.currentDesktop == nil ? "Tap to scan QR or enter code" : networkService.connectionState.rawValue)
-                                    .font(.caption2)
-                                    .foregroundStyle(GenieTokens.Colors.textMuted)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                        }
-                        .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        selectedTab = CompanionSection.settings.rawValue
-                        onClose()
-                    } label: {
-                        Image(systemName: "gearshape")
+                if isSearching {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
                             .font(.subheadline)
                             .foregroundStyle(GenieTokens.Colors.textSecondary)
-                            .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
+                        TextField("Search projects", text: $searchQuery)
+                            .font(.subheadline)
+                            .foregroundStyle(GenieTokens.Colors.textPrimary)
+                            .focused($searchFocused)
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                searchQuery = ""
+                                isSearching = false
+                                searchFocused = false
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(GenieTokens.Colors.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Settings")
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .genieGlassSurface(in: Capsule(), interactive: true)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                GenieGlassGroup(spacing: 12) {
+                    HStack(spacing: 12) {
+                        Button {
+                            if networkService.connectionState.isConnected {
+                                showNewProjectAlert = true
+                            } else {
+                                onClose()
+                                onOpenPairing()
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "square.and.pencil")
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text("New")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(height: 36)
+                        }
+                        .genieGlassButton(prominent: true, tint: Color(hex: 0x1DA1F2))
+                        .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+                        .accessibilityLabel("New project")
+                        .accessibilityIdentifier("sidebar-new-button")
+
+                        Spacer(minLength: 12)
+
+                        HStack(spacing: 2) {
+                            Button {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                    isSearching.toggle()
+                                    if isSearching {
+                                        searchFocused = true
+                                    } else {
+                                        searchQuery = ""
+                                        searchFocused = false
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: isSearching ? "xmark" : "magnifyingglass")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 48, height: 48)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Search projects")
+                            .accessibilityIdentifier("sidebar-search-button")
+
+                            Button {
+                                selectedTab = CompanionSection.settings.rawValue
+                                onClose()
+                            } label: {
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 48, height: 48)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Settings")
+                            .accessibilityIdentifier("sidebar-settings-button")
+                        }
+                        .padding(.horizontal, 4)
+                        .genieGlassSurface(in: Capsule(), interactive: true)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("sidebar-utility-pill")
+                    }
                 }
             }
-            .padding(14)
-        }
-        .background(GenieTokens.Colors.bgHub)
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(GenieTokens.Colors.borderSubtle)
-                .frame(width: 1)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 16)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-drawer")
+        .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-sidebar-fixture") && fixtureProjects.isEmpty {
+                let items = Self.makeFixtureProjects()
+                fixtureProjects = items
+                fixturePinnedIds = Set(items.prefix(2).map(\.id))
+            }
+            #endif
+        }
         .task {
             if networkService.connectionState.isConnected && workspaceModel.projects.isEmpty {
                 await workspaceModel.loadProjects()
@@ -234,13 +417,132 @@ import SwiftUI
         }
     }
 
-    private var statusDotColor: Color {
-        if networkService.connectionState.isConnected {
-            return GenieTokens.Colors.statusOnline
-        }
-        if networkService.currentDesktop != nil {
-            return GenieTokens.Colors.statusConnecting
-        }
-        return GenieTokens.Colors.textMuted
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(GenieTokens.Colors.textPrimary)
     }
+
+    private func quickNavRow(
+        title: String,
+        systemImage: String,
+        active: Bool,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(active ? GenieTokens.Colors.blueLight : GenieTokens.Colors.textSecondary)
+                    .frame(width: 22)
+                Text(title)
+                    .font(.system(size: 17, weight: active ? .medium : .regular))
+                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, active ? 10 : 0)
+            .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+            .background(
+                active ? Color.white.opacity(0.06) : .clear,
+                in: RoundedRectangle(cornerRadius: GenieTokens.Radius.row, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func projectRow(_ project: WorkspaceProjectSummary, pinned: Bool) -> some View {
+        let active = project.isActive == true
+        return Button {
+            #if DEBUG
+            if isSidebarFixtureActive {
+                selectedTab = CompanionSection.workspace.rawValue
+                onClose()
+                return
+            }
+            #endif
+            Task {
+                await workspaceModel.openProject(id: project.id)
+                selectedTab = CompanionSection.workspace.rawValue
+                onClose()
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Text(project.name)
+                    .font(.system(size: 17, weight: active ? .medium : .regular))
+                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+                if active {
+                    Circle()
+                        .fill(GenieTokens.Colors.blueLight)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, active ? 10 : 0)
+            .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+            .background(
+                active ? Color.white.opacity(0.06) : .clear,
+                in: RoundedRectangle(cornerRadius: GenieTokens.Radius.row, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                #if DEBUG
+                if isSidebarFixtureActive {
+                    selectedTab = CompanionSection.workspace.rawValue
+                    onClose()
+                    return
+                }
+                #endif
+                Task {
+                    await workspaceModel.openProject(id: project.id)
+                    selectedTab = CompanionSection.workspace.rawValue
+                    onClose()
+                }
+            } label: {
+                Label("Open", systemImage: "arrow.up.right.square")
+            }
+
+            Button {
+                togglePin(project.id)
+            } label: {
+                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+            }
+        }
+    }
+
+    #if DEBUG
+    private static func makeFixtureProjects() -> [WorkspaceProjectSummary] {
+        let names = [
+            ("pin-1", "Create Genie Icon", true),
+            ("pin-2", "3/4 view optimization", false),
+            ("proj-1", "Alpine Lantern", false),
+            ("proj-2", "Sci-Fi Drone", false),
+            ("proj-3", "Vintage Brass Compass", false),
+            ("proj-4", "Ceramic Espresso Cup", false),
+            ("proj-5", "Car Photogrammetry", false),
+            ("proj-6", "Mechanical Watch", false),
+            ("proj-7", "Low-Poly Cabin", false)
+        ]
+        return names.map { id, name, active in
+            WorkspaceProjectSummary(
+                id: id,
+                name: name,
+                updatedAt: "2026-12-04T00:00:00Z",
+                photoCount: 4,
+                stage: "Input",
+                mode: "Image to 3D",
+                hasPreview3d: false,
+                isActive: active,
+                thumbnailAsset: nil
+            )
+        }
+    }
+    #endif
 }

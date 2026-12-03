@@ -91,6 +91,26 @@ public struct StudioBackdropModifier: ViewModifier {
     }
 }
 
+public struct GenieGlassGroup<Content: View>: View {
+    private let spacing: CGFloat
+    private let content: Content
+
+    public init(spacing: CGFloat = 12, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    public var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content
+            }
+        } else {
+            content
+        }
+    }
+}
+
 public extension View {
     func obsidianPanel(
         cornerRadius: CGFloat = GenieTokens.Radius.lg,
@@ -114,15 +134,96 @@ public extension View {
     func minTouchTarget() -> some View {
         frame(minWidth: GenieTokens.Layout.minTouchTarget, minHeight: GenieTokens.Layout.minTouchTarget)
     }
+
+    @ViewBuilder
+    func genieGlassButton(
+        prominent: Bool = false,
+        tint: Color? = nil,
+        circular: Bool = false
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent {
+                if let tint {
+                    self
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(circular ? .circle : .capsule)
+                        .tint(tint)
+                } else {
+                    self
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(circular ? .circle : .capsule)
+                }
+            } else {
+                if let tint {
+                    self
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(circular ? .circle : .capsule)
+                        .tint(tint)
+                } else {
+                    self
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(circular ? .circle : .capsule)
+                }
+            }
+        } else {
+            if prominent {
+                self
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(circular ? .circle : .capsule)
+                    .tint(tint ?? GenieTokens.Colors.bluePrimary)
+            } else {
+                self
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(circular ? .circle : .capsule)
+                    .tint(tint ?? GenieTokens.Colors.textSecondary.opacity(0.28))
+            }
+        }
+    }
+
+    @ViewBuilder
+    func genieGlassSurface<S: Shape>(
+        in shape: S,
+        tint: Color? = nil,
+        interactive: Bool = true
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            let baseGlass: Glass = {
+                var g = Glass.regular
+                if let tint {
+                    g = g.tint(tint)
+                }
+                if interactive {
+                    g = g.interactive()
+                }
+                return g
+            }()
+            self.glassEffect(baseGlass, in: shape)
+        } else {
+            self
+                .background {
+                    ZStack {
+                        shape.fill(tint?.opacity(0.88) ?? GenieTokens.Colors.bgSmokedGlass)
+                        shape.fill(.ultraThinMaterial)
+                            .opacity(tint == nil ? 0.45 : 0.18)
+                    }
+                }
+                .overlay {
+                    shape.stroke(Color.white.opacity(tint == nil ? 0.16 : 0.28), lineWidth: 0.75)
+                }
+                .shadow(color: .black.opacity(0.35), radius: 12, x: 0, y: 6)
+        }
+    }
 }
 
 public struct ConnectionRouteBadge: View {
     public let state: ConnectionState
     public let route: ConnectionRoute
+    public let embeddedInGlass: Bool
 
-    public init(state: ConnectionState, route: ConnectionRoute) {
+    public init(state: ConnectionState, route: ConnectionRoute, embeddedInGlass: Bool = false) {
         self.state = state
         self.route = route
+        self.embeddedInGlass = embeddedInGlass
     }
 
     private var tint: Color {
@@ -140,8 +241,9 @@ public struct ConnectionRouteBadge: View {
         return state.userDisplayLabel
     }
 
+    @ViewBuilder
     public var body: some View {
-        HStack(spacing: 6) {
+        let content = HStack(spacing: 6) {
             Circle()
                 .fill(tint)
                 .frame(width: 7, height: 7)
@@ -152,13 +254,19 @@ public struct ConnectionRouteBadge: View {
                 .lineLimit(1)
         }
         .foregroundStyle(GenieTokens.Colors.textPrimary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minHeight: 36)
-        .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
-        .overlay(
-            Capsule()
-                .stroke(tint.opacity(0.38), lineWidth: 1)
-        )
+
+        if embeddedInGlass {
+            content
+        } else {
+            content
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(minHeight: 36)
+                .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
+                .overlay(
+                    Capsule()
+                        .stroke(tint.opacity(0.38), lineWidth: 1)
+                )
+        }
     }
 }

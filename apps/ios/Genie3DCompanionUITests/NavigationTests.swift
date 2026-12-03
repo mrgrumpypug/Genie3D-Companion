@@ -63,6 +63,9 @@ final class NavigationTests: XCTestCase {
             drawerBtn.tap()
             let drawer = app.otherElements["sidebar-drawer"]
             XCTAssertTrue(drawer.waitForExistence(timeout: 5), "Left sidebar drawer did not open")
+            XCTAssertTrue(app.buttons["sidebar-new-button"].waitForExistence(timeout: 5), "Missing New button in sidebar")
+            XCTAssertTrue(app.buttons["sidebar-search-button"].exists, "Missing Search button in sidebar")
+            XCTAssertTrue(app.buttons["sidebar-settings-button"].exists, "Missing Settings button in sidebar")
             let sidebarShot = XCTAttachment(screenshot: app.screenshot())
             sidebarShot.name = "Native-Sidebar-\(UIDevice.current.systemVersion)"
             sidebarShot.lifetime = .keepAlways
@@ -202,5 +205,32 @@ final class NavigationTests: XCTestCase {
         navigateToSection("Activity", in: app)
 
         XCTAssertTrue(app.staticTexts["Queued · Waiting for connection"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testPopulatedSidebarDrawer() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-sidebar-fixture")
+        app.launch()
+
+        XCTAssertTrue(waitForShell(in: app))
+        let tabs = app.tabBars.firstMatch
+        guard tabs.exists else { return }
+
+        let drawerBtn = app.buttons["sidebar-drawer-button"]
+        XCTAssertTrue(drawerBtn.waitForExistence(timeout: 10), "Missing left sidebar button on iPhone")
+        drawerBtn.tap()
+
+        let drawer = app.otherElements["sidebar-drawer"]
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5), "Left sidebar drawer did not open")
+        XCTAssertTrue(app.staticTexts["Pinned"].waitForExistence(timeout: 5), "Missing Pinned section")
+        XCTAssertTrue(app.staticTexts["Projects"].exists, "Missing Projects section")
+        XCTAssertTrue(app.buttons["sidebar-new-button"].exists, "Missing New button in sidebar")
+        XCTAssertTrue(app.buttons["sidebar-search-button"].exists, "Missing Search button in sidebar")
+        XCTAssertTrue(app.buttons["sidebar-settings-button"].exists, "Missing Settings button in sidebar")
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Populated-Sidebar-\(UIDevice.current.systemVersion)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

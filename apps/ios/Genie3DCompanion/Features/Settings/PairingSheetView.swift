@@ -76,8 +76,9 @@ import AVFoundation
                         Text("Scan Pairing QR Code")
                             .fontWeight(.semibold)
                     }
-                    .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+                    .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
                 }
+                .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
                 .disabled(pairingBusy)
                 .accessibilityIdentifier("scan-pairing-qr-button")
 
@@ -100,8 +101,9 @@ import AVFoundation
                 Button(pairingBusy ? "Waiting for desktop approval…" : "Pair with desktop") {
                     startPairing(scannedInvitation.isEmpty ? pairingCode : scannedInvitation)
                 }
+                .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
                 .disabled(pairingBusy || pairingCode.count < 8)
-                .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+                .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
 
                 if !pairingMessage.isEmpty {
                     Text(pairingMessage)

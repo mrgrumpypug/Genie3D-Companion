@@ -86,52 +86,61 @@ public struct CaptureView: View {
                 .padding(.horizontal, 40)
                 .padding(.bottom, 12)
 
-                HStack(spacing: 36) {
-                    Button {
-                        tracker.setAutoShutter(enabled: !tracker.isAutoShutterEnabled)
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: tracker.isAutoShutterEnabled ? "bolt.badge.automatic.fill" : "bolt.slash")
-                                .font(.system(size: 20))
-                            Text(tracker.isAutoShutterEnabled ? "Auto: ON" : "Auto: OFF")
-                                .font(.system(size: 10, weight: .semibold))
+                GenieGlassGroup(spacing: 36) {
+                    HStack(spacing: 36) {
+                        Button {
+                            tracker.setAutoShutter(enabled: !tracker.isAutoShutterEnabled)
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: tracker.isAutoShutterEnabled ? "bolt.badge.automatic.fill" : "bolt.slash")
+                                    .font(.system(size: 20))
+                                Text(tracker.isAutoShutterEnabled ? "Auto: ON" : "Auto: OFF")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(tracker.isAutoShutterEnabled ? GenieTokens.Colors.statusConnecting : GenieTokens.Colors.textMuted)
+                            .frame(width: 64, height: 64)
+                            .genieGlassSurface(
+                                in: Circle(),
+                                tint: tracker.isAutoShutterEnabled ? GenieTokens.Colors.statusConnecting.opacity(0.25) : nil,
+                                interactive: true
+                            )
                         }
-                        .foregroundStyle(tracker.isAutoShutterEnabled ? GenieTokens.Colors.statusConnecting : GenieTokens.Colors.textMuted)
-                        .frame(width: 64, height: 64)
-                        .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
-                    }
+                        .buttonStyle(.plain)
 
-                    Button(action: triggerManualCapture) {
-                        ZStack {
-                            Circle()
-                                .stroke(GenieTokens.Colors.textPrimary, lineWidth: 4)
-                                .frame(width: 72, height: 72)
-                            Circle()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [GenieTokens.Colors.bluePrimary, GenieTokens.Colors.violet],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
+                        Button(action: triggerManualCapture) {
+                            ZStack {
+                                Circle()
+                                    .stroke(GenieTokens.Colors.textPrimary, lineWidth: 4)
+                                    .frame(width: 72, height: 72)
+                                Circle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [GenieTokens.Colors.bluePrimary, GenieTokens.Colors.violet],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
                                     )
-                                )
-                                .frame(width: 60, height: 60)
+                                    .frame(width: 60, height: 60)
+                            }
                         }
-                    }
-                    .accessibilityLabel("Capture frame")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Capture frame")
 
-                    Button {
-                        tracker.resetSession()
-                        capturedCount = 0
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 20))
-                            Text("Reset")
-                                .font(.system(size: 10, weight: .semibold))
+                        Button {
+                            tracker.resetSession()
+                            capturedCount = 0
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 20))
+                                Text("Reset")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(GenieTokens.Colors.textPrimary)
+                            .frame(width: 64, height: 64)
+                            .genieGlassSurface(in: Circle(), interactive: true)
                         }
-                        .foregroundStyle(GenieTokens.Colors.textPrimary)
-                        .frame(width: 64, height: 64)
-                        .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.bottom, 24)

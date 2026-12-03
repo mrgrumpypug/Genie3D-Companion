@@ -18,8 +18,9 @@ public struct DesktopProjectItem: Identifiable, Decodable {
     @ObservedObject private var workspaceModel = DesktopWorkspaceModel.shared
     @ObservedObject var networkService = NetworkService.shared
     @Binding var selectedTab: Int
+    private var externalScope: Binding<Scope>?
 
-    @State private var scope: Scope = .projects
+    @State private var localScope: Scope = .projects
     @State private var searchQuery = ""
     @State private var isGrid = false
     @State private var lanProjects: [DesktopProjectItem] = []
@@ -29,8 +30,17 @@ public struct DesktopProjectItem: Identifiable, Decodable {
     @State private var newProjectMode = "Image to 3D"
     @State private var thumbnails: [String: Data] = [:]
 
-    public init(selectedTab: Binding<Int> = .constant(2)) {
+    public init(selectedTab: Binding<Int> = .constant(2), scope: Binding<Scope>? = nil) {
         _selectedTab = selectedTab
+        self.externalScope = scope
+    }
+
+    private var scopeBinding: Binding<Scope> {
+        externalScope ?? $localScope
+    }
+
+    private var scope: Scope {
+        scopeBinding.wrappedValue
     }
 
     public var body: some View {
@@ -81,7 +91,7 @@ public struct DesktopProjectItem: Identifiable, Decodable {
     private var stickyControlBar: some View {
         VStack(spacing: 10) {
             if networkService.currentDesktop?.remote == true {
-                Picker("Scope", selection: $scope) {
+                Picker("Scope", selection: scopeBinding) {
                     ForEach(Scope.allCases) { s in
                         Text(s.rawValue).tag(s)
                     }
@@ -89,29 +99,32 @@ public struct DesktopProjectItem: Identifiable, Decodable {
                 .pickerStyle(.segmented)
             }
 
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(GenieTokens.Colors.textMuted)
-                    TextField(scope == .projects ? "Search projects" : "Search media", text: $searchQuery)
-                        .foregroundStyle(GenieTokens.Colors.textPrimary)
-                        .onSubmit { refreshData() }
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-                .smokedGlass(cornerRadius: GenieTokens.Radius.row)
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isGrid.toggle()
+            GenieGlassGroup(spacing: 10) {
+                HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(GenieTokens.Colors.textMuted)
+                        TextField(scope == .projects ? "Search projects" : "Search media", text: $searchQuery)
+                            .foregroundStyle(GenieTokens.Colors.textPrimary)
+                            .onSubmit { refreshData() }
                     }
-                } label: {
-                    Image(systemName: isGrid ? "list.bullet" : "square.grid.2x2")
-                        .foregroundStyle(GenieTokens.Colors.textPrimary)
-                        .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
-                        .smokedGlass(cornerRadius: GenieTokens.Radius.row)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+                    .genieGlassSurface(in: Capsule(), interactive: true)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isGrid.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isGrid ? "list.bullet" : "square.grid.2x2")
+                            .foregroundStyle(GenieTokens.Colors.textPrimary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .genieGlassButton(prominent: false, circular: true)
+                    .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
+                    .accessibilityLabel(isGrid ? "Switch to list view" : "Switch to grid view")
                 }
-                .accessibilityLabel(isGrid ? "Switch to list view" : "Switch to grid view")
             }
         }
         .padding(.horizontal, 16)
