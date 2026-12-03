@@ -50,11 +50,29 @@ final class NavigationTests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(waitForShell(in: app))
-        XCTAssertTrue(app.staticTexts["Your desktop workspace"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["pairing-status-pill"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.otherElements["desktop-composer"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Your desktop workspace"].exists)
+        XCTAssertFalse(app.staticTexts["Image to 3D"].exists)
         XCTAssertFalse(app.staticTexts["Connection lost. Desktop work may still be running."].exists)
 
         let tabs = app.tabBars.firstMatch
         if tabs.exists {
+            let drawerBtn = app.buttons["sidebar-drawer-button"]
+            XCTAssertTrue(drawerBtn.waitForExistence(timeout: 5), "Missing left sidebar button on iPhone")
+            drawerBtn.tap()
+            XCTAssertTrue(app.otherElements["sidebar-drawer"].waitForExistence(timeout: 5), "Left sidebar drawer did not open")
+            let sidebarShot = XCTAttachment(screenshot: app.screenshot())
+            sidebarShot.name = "Native-Sidebar-\(UIDevice.current.systemVersion)"
+            sidebarShot.lifetime = .keepAlways
+            add(sidebarShot)
+
+            // Tap Settings inside drawer or Workspace to dismiss drawer
+            let workspaceRow = app.otherElements["sidebar-drawer"].buttons["Workspace"]
+            if workspaceRow.exists {
+                workspaceRow.tap()
+            }
+
             for title in ["Workspace", "Capture", "Projects", "Activity", "Settings"] {
                 XCTAssertTrue(tabs.buttons[title].exists, "Missing native tab: \(title)")
             }
@@ -88,6 +106,8 @@ final class NavigationTests: XCTestCase {
 
         XCTAssertTrue(app.buttons["Example 1.png, selected"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Example 2.png, not selected"].exists)
+        XCTAssertTrue(app.buttons["add-input-button"].exists)
+        XCTAssertTrue(app.buttons["model-cascade-button"].exists)
 
         let composer = app.otherElements["desktop-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))

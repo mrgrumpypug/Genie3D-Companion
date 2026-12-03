@@ -16,6 +16,8 @@ import UniformTypeIdentifiers
     @ObservedObject var networkService = NetworkService.shared
     @ObservedObject private var model = DesktopWorkspaceModel.shared
     @Binding var selectedTab: Int
+    private let onOpenSidebar: (() -> Void)?
+    private let onOpenPairing: () -> Void
 
     @FocusState private var composerFocused: Bool
     @State private var prompt = ""
@@ -27,9 +29,9 @@ import UniformTypeIdentifiers
     @State private var showCascadeSheet = false
     @State private var showDesktopMediaSheet = false
     @State private var showPhotoPicker = false
+    @State private var showFileImporter = false
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importError = ""
-    @State private var connectionDetails = false
     @State private var resolvedPreviewURL: URL?
 
     #if DEBUG
@@ -38,8 +40,14 @@ import UniformTypeIdentifiers
     @State private var uiTestEditState = PreviewEditState.defaultState
     #endif
 
-    public init(selectedTab: Binding<Int>) {
+    public init(
+        selectedTab: Binding<Int>,
+        onOpenSidebar: (() -> Void)? = nil,
+        onOpenPairing: @escaping () -> Void = {}
+    ) {
         _selectedTab = selectedTab
+        self.onOpenSidebar = onOpenSidebar
+        self.onOpenPairing = onOpenPairing
     }
 
     private var isFixtureActive: Bool {
@@ -75,96 +83,86 @@ import UniformTypeIdentifiers
 
     public var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    headerCard
+            VStack(spacing: 0) {
+                topBar
 
-                    if !networkService.connectionState.isConnected || !model.synchronized {
-                        statusNoticeBanner
-                    }
-
-                    if let workspace = displayedWorkspace {
-                        stageHeader(workspace)
-
-                        if workspace.stage == "Input" {
-                            composer(workspace)
-                        } else {
-                            resultOrStageSection(workspace)
-                        }
-
-                        if workspace.inputs.contains(where: { $0.role == "received" }) {
-                            receivedPhotosSection(workspace)
-                        }
-
-                        if workspace.stage != "Input" && !workspace.fields.isEmpty {
-                            compactFieldsCard(workspace)
-                        }
-
-                        if workspace.actions.contains(where: { $0.id == "mask_stroke" && $0.enabled }),
-                           let input = workspace.inputs.first(where: { $0.selected }),
-                           let data = input.imageData,
-                           let image = UIImage(data: data) {
-                            TouchMaskCanvasView(image: image, canEdit: canEdit) { points, erase in
-                                send([
-                                    "type": "workspace_action",
-                                    "action": "mask_stroke",
-                                    "value": ["points": points, "erase": erase, "radius": 0.035]
-                                ])
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let workspace = displayedWorkspace {
+                            if workspace.stage == "Input" {
+                                composer(workspace)
+                            } else {
+                                resultOrStageSection(workspace)
                             }
-                        }
 
-                        if let job = workspace.job {
-                            jobCard(job)
-                        }
+                            if workspace.inputs.contains(where: { $0.role == "received" }) {
+                                receivedPhotosSection(workspace)
+                            }
 
-                        actionsSection(workspace)
+                            if workspace.stage != "Input" && !workspace.fields.isEmpty {
+                                compactFieldsCard(workspace)
+                            }
 
-                        if let file = workspace.download {
-                            downloadCard(file)
-                        }
+                            if workspace.actions.contains(where: { $0.id == "mask_stroke" && $0.enabled }),
+                               let input = workspace.inputs.first(where: { $0.selected }),
+                               let data = input.imageData,
+                               let image = UIImage(data: data) {
+                                TouchMaskCanvasView(image: image, canEdit: canEdit) { points, erase in
+                                    send([
+                                        "type": "workspace_action",
+                                        "action": "mask_stroke",
+                                        "value": ["points": points, "erase": erase, "radius": 0.035]
+                                    ])
+                                }
+                            }
 
-                        if !workspace.notice.isEmpty {
-                            Text(workspace.notice)
-                                .font(.footnote)
-                                .foregroundStyle(GenieTokens.Colors.textSecondary)
-                        }
+                            if let job = workspace.job {
+                                jobCard(job)
+                            }
 
-                        Text(model.pending ? "Syncing with desktop…" : model.message)
-                            .font(.caption)
-                            .foregroundStyle(GenieTokens.Colors.textMuted)
-                            .accessibilityAddTraits(.updatesFrequently)
-                    } else if networkService.connectionState.isConnected {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                                .tint(GenieTokens.Colors.blueLight)
-                            Text("Synchronizing desktop workspace…")
-                                .font(.subheadline)
-                                .foregroundStyle(GenieTokens.Colors.textSecondary)
+                            actionsSection(workspace)
+
+                            if let file = workspace.download {
+                                downloadCard(file)
+                            }
+
+                            if !workspace.notice.isEmpty {
+                                Text(workspace.notice)
+                                    .font(.footnote)
+                                    .foregroundStyle(GenieTokens.Colors.textSecondary)
+                            }
+
+                            if model.pending {
+                                HStack(spacing: 6) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .tint(GenieTokens.Colors.blueLight)
+                                    Text("Syncing…")
+                                        .font(.caption)
+                                        .foregroundStyle(GenieTokens.Colors.textMuted)
+                                }
+                            }
+                        } else if networkService.connectionState.isConnected {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                    .tint(GenieTokens.Colors.blueLight)
+                                Text("Synchronizing workspace…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(GenieTokens.Colors.textSecondary)
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .obsidianPanel()
+                        } else {
+                            composer(nil)
                         }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .obsidianPanel()
                     }
-
-                    Button {
-                        selectedTab = 3
-                    } label: {
-                        HStack {
-                            Label("Transfer & job activity", systemImage: "waveform.path")
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(GenieTokens.Colors.blueSoft)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-                        .smokedGlass(cornerRadius: GenieTokens.Radius.row)
-                    }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 20)
+                    .frame(maxWidth: horizontalSizeClass == .regular ? 860 : .infinity)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(16)
-                .frame(maxWidth: horizontalSizeClass == .regular ? 860 : .infinity)
-                .frame(maxWidth: .infinity)
             }
             .background(GenieTokens.Colors.bgBase.ignoresSafeArea())
             #if DEBUG
@@ -179,13 +177,7 @@ import UniformTypeIdentifiers
                 }
             }
             #endif
-            .navigationTitle("Workspace")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(GenieTokens.Colors.bgPanel, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .sheet(isPresented: $connectionDetails) {
-                connectionSheet
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showCascadeSheet) {
                 if let workspace = displayedWorkspace {
                     ModelCascadeSheet(
@@ -208,6 +200,18 @@ import UniformTypeIdentifiers
                 maxSelectionCount: 20,
                 matching: .images
             )
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: true
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    enqueueImageURLs(urls)
+                case .failure(let error):
+                    importError = error.localizedDescription
+                }
+            }
             .onChange(of: model.workspace?.revision) { _, _ in
                 if !promptDirty {
                     prompt = model.workspace?.prompt ?? ""
@@ -259,90 +263,81 @@ import UniformTypeIdentifiers
         }
     }
 
-    private var headerCard: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(networkService.currentDesktop == nil
-                    ? "Your desktop workspace"
-                    : (model.workspace?.project.isEmpty == false ? model.workspace!.project : "Untitled project"))
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(GenieTokens.Colors.textPrimary)
-                Text(networkService.currentDesktop?.name ?? "No desktop paired")
-                    .font(.caption)
-                    .foregroundStyle(GenieTokens.Colors.textMuted)
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            if let onOpenSidebar, horizontalSizeClass != .regular {
+                Button(action: onOpenSidebar) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Capsule()
+                            .fill(GenieTokens.Colors.textPrimary)
+                            .frame(width: 18, height: 2)
+                        Capsule()
+                            .fill(GenieTokens.Colors.textPrimary)
+                            .frame(width: 13, height: 2)
+                    }
+                    .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open sidebar")
+                .accessibilityIdentifier("sidebar-drawer-button")
             }
 
             Spacer(minLength: 8)
 
-            Button {
-                connectionDetails = true
-            } label: {
-                ConnectionRouteBadge(
-                    state: networkService.connectionState,
-                    route: networkService.connectionRoute
-                )
+            if let project = displayedWorkspace?.project, !project.isEmpty {
+                Text(project)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+            }
+
+            Button(action: onOpenPairing) {
+                if networkService.currentDesktop == nil {
+                    HStack(spacing: 6) {
+                        Image(systemName: "link")
+                            .font(.caption.weight(.semibold))
+                        Text("Pair")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(GenieTokens.Colors.blueSoft)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
+                } else {
+                    ConnectionRouteBadge(
+                        state: networkService.connectionState,
+                        route: networkService.connectionRoute
+                    )
+                }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Desktop connection details")
+            .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+            .accessibilityLabel("Desktop pairing and connection")
+            .accessibilityIdentifier("pairing-status-pill")
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
     }
 
-    @ViewBuilder
-    private var statusNoticeBanner: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(model.message, systemImage: "exclamationmark.circle")
-                .font(.callout)
-                .foregroundStyle(GenieTokens.Colors.textSecondary)
-            if networkService.currentDesktop == nil {
-                Button("Pair with desktop") {
-                    selectedTab = 4
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(GenieTokens.Colors.bluePrimary)
-                .minTouchTarget()
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .obsidianPanel(cornerRadius: GenieTokens.Radius.md)
-    }
-
-    private func stageHeader(_ workspace: WorkspaceDocument) -> some View {
-        HStack {
-            Text(workspace.mode)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(GenieTokens.Colors.textPrimary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(GenieTokens.Colors.bluePrimary.opacity(0.18), in: Capsule())
-
-            Spacer()
-
-            Text(workspace.stage)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(GenieTokens.Colors.textSecondary)
-        }
-    }
-
-    private func composer(_ workspace: WorkspaceDocument) -> some View {
-        let actions = workspace.actions.filter {
+    private func composer(_ workspace: WorkspaceDocument?) -> some View {
+        let actions = (workspace?.actions ?? []).filter {
             $0.id != "mask_stroke"
                 && $0.id != "preview_edit"
                 && !$0.id.hasPrefix("select:")
                 && !$0.id.hasPrefix("include:")
                 && !$0.id.hasPrefix("remove:")
         }
-        let modelField = workspace.fields.first(where: { $0.id == "model" })
-        let modelTitle = modelField?.options?.first(where: { $0.id == modelField?.value.display })?.label
-            ?? modelField?.value.display
-            ?? "Model"
-        let isOmniboxActive = composerFocused || workspace.busy || workspace.job?.state == "running"
+        let stagedInputs = (workspace?.inputs ?? []).filter { $0.role != "received" }
+        let isOmniboxActive = composerFocused || workspace?.busy == true || workspace?.job?.state == "running"
+        let showSuggestions = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && stagedInputs.isEmpty
 
         return VStack(alignment: .leading, spacing: 12) {
-            if workspace.inputs.contains(where: { $0.role != "received" }) {
+            if let workspace, !stagedInputs.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(workspace.inputs.filter { $0.role != "received" }) { input in
+                        ForEach(stagedInputs) { input in
                             compactInput(input, workspace: workspace)
                         }
                     }
@@ -356,38 +351,43 @@ import UniformTypeIdentifiers
                 .foregroundStyle(GenieTokens.Colors.textPrimary)
                 .tint(GenieTokens.Colors.blueLight)
                 .lineLimit(2...6)
-                .disabled(!canEdit)
+                .disabled(workspace != nil && !canEdit)
                 .onChange(of: prompt) { _, text in
+                    guard let workspace else { return }
                     if text != workspace.prompt && !promptDirty {
                         promptRevision = workspace.revision
                         promptDirty = true
                     }
                 }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Self.promptSuggestions, id: \.self) { idea in
-                        Button {
-                            prompt = idea
-                            promptRevision = workspace.revision
-                            promptDirty = true
-                        } label: {
-                            Text(idea)
-                                .font(.caption2)
-                                .foregroundStyle(GenieTokens.Colors.textSecondary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(GenieTokens.Colors.bgElevated.opacity(0.75), in: Capsule())
-                                .overlay(Capsule().stroke(GenieTokens.Colors.borderSubtle, lineWidth: 1))
+            if showSuggestions {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.promptSuggestions, id: \.self) { idea in
+                            Button {
+                                prompt = idea
+                                if let workspace {
+                                    promptRevision = workspace.revision
+                                    promptDirty = true
+                                }
+                            } label: {
+                                Text(idea)
+                                    .font(.caption2)
+                                    .foregroundStyle(GenieTokens.Colors.textSecondary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(GenieTokens.Colors.bgElevated.opacity(0.75), in: Capsule())
+                                    .overlay(Capsule().stroke(GenieTokens.Colors.borderSubtle, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(workspace != nil && !canEdit)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!canEdit)
                     }
                 }
             }
 
-            if promptDirty {
+            if let workspace, promptDirty {
                 HStack {
                     Text("Unsaved changes")
                         .font(.caption)
@@ -403,12 +403,12 @@ import UniformTypeIdentifiers
                 }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Menu {
                     Button {
                         selectedTab = 1
                     } label: {
-                        Label("Take photo", systemImage: "camera")
+                        Label("Take Photo", systemImage: "camera")
                     }
                     Button {
                         showPhotoPicker = true
@@ -416,51 +416,44 @@ import UniformTypeIdentifiers
                         Label("Photo Library", systemImage: "photo.on.rectangle")
                     }
                     Button {
-                        showDesktopMediaSheet = true
+                        showFileImporter = true
                     } label: {
-                        Label("Desktop Media", systemImage: "folder.badge.plus")
+                        Label("Choose File", systemImage: "doc")
+                    }
+                    if networkService.connectionState.isConnected {
+                        Button {
+                            showDesktopMediaSheet = true
+                        } label: {
+                            Label("Desktop Media", systemImage: "folder.badge.plus")
+                        }
                     }
                 } label: {
                     Image(systemName: "plus")
                         .font(.headline)
                         .foregroundStyle(GenieTokens.Colors.textPrimary)
-                        .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
+                        .frame(width: 40, height: 40)
                         .background(GenieTokens.Colors.bgElevated, in: Circle())
+                        .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
                 }
                 .accessibilityLabel("Add input")
+                .accessibilityIdentifier("add-input-button")
 
                 Button {
-                    selectedTab = 1
-                } label: {
-                    Image(systemName: "camera")
-                        .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
-                        .foregroundStyle(GenieTokens.Colors.textSecondary)
-                }
-                .accessibilityLabel("Take photo")
-
-                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 20, matching: .images) {
-                    Image(systemName: "photo.on.rectangle")
-                        .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
-                        .foregroundStyle(GenieTokens.Colors.textSecondary)
-                }
-                .accessibilityLabel("Choose photos")
-
-                Button {
-                    showCascadeSheet = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "slider.horizontal.3")
-                        Text(modelTitle)
-                            .lineLimit(1)
+                    if displayedWorkspace != nil {
+                        showCascadeSheet = true
+                    } else {
+                        onOpenPairing()
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(GenieTokens.Colors.textPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-                    .background(GenieTokens.Colors.bgElevated.opacity(0.85), in: Capsule())
-                    .overlay(Capsule().stroke(GenieTokens.Colors.borderSubtle, lineWidth: 1))
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(GenieTokens.Colors.textSecondary)
+                        .frame(width: 40, height: 40)
+                        .background(GenieTokens.Colors.bgElevated.opacity(0.85), in: Circle())
+                        .overlay(Circle().stroke(GenieTokens.Colors.borderSubtle, lineWidth: 1))
+                        .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
                 }
-                .accessibilityLabel("Generation settings")
+                .accessibilityLabel("Model & generation settings")
                 .accessibilityIdentifier("model-cascade-button")
 
                 Spacer(minLength: 4)
@@ -472,7 +465,7 @@ import UniformTypeIdentifiers
                         Image(systemName: "arrow.up")
                             .font(.headline)
                             .foregroundStyle(.white)
-                            .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
+                            .frame(width: 40, height: 40)
                             .background(
                                 LinearGradient(
                                     colors: [GenieTokens.Colors.bluePrimary, GenieTokens.Colors.violet],
@@ -481,20 +474,35 @@ import UniformTypeIdentifiers
                                 ),
                                 in: Circle()
                             )
+                            .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
                     }
                     .buttonStyle(.plain)
                     .disabled(!canEdit || !primary.enabled || promptDirty)
-                    .opacity((!canEdit || !primary.enabled || promptDirty) ? 0.5 : 1.0)
+                    .opacity((!canEdit || !primary.enabled || promptDirty) ? 0.45 : 1.0)
                     .accessibilityLabel(primary.label)
+                } else {
+                    Button(action: onOpenPairing) {
+                        Image(systemName: "arrow.up")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(
+                                LinearGradient(
+                                    colors: [GenieTokens.Colors.bluePrimary, GenieTokens.Colors.violet],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                in: Circle()
+                            )
+                            .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(0.55)
+                    .accessibilityLabel("Pair desktop to generate")
                 }
             }
             .buttonStyle(.plain)
 
-            if let primary = actions.first, !primary.enabled, let reason = primary.reason {
-                Text(reason)
-                    .font(.caption)
-                    .foregroundStyle(GenieTokens.Colors.textMuted)
-            }
             if !importError.isEmpty {
                 Text(importError)
                     .font(.caption)
@@ -725,32 +733,6 @@ import UniformTypeIdentifiers
         .obsidianPanel(cornerRadius: GenieTokens.Radius.lg)
     }
 
-    private var connectionSheet: some View {
-        NavigationStack {
-            Form {
-                LabeledContent("Desktop", value: networkService.currentDesktop?.name ?? "Not paired")
-                LabeledContent("Connection", value: networkService.connectionState.rawValue)
-                LabeledContent("Route", value: networkService.connectionRoute.rawValue)
-                Text(model.message)
-                    .font(.footnote)
-                Button("Refresh workspace") {
-                    Task { await model.refresh() }
-                }
-                Button("Pairing & settings") {
-                    connectionDetails = false
-                    selectedTab = 4
-                }
-            }
-            .navigationTitle("Desktop connection")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { connectionDetails = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
     private var desktopMediaPickerSheet: some View {
         NavigationStack {
             List {
@@ -797,6 +779,32 @@ import UniformTypeIdentifiers
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func enqueueImageURLs(_ urls: [URL]) {
+        importError = ""
+        for url in urls {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let data = try Data(contentsOf: url)
+                guard networkService.uploadQueue.count < 20 else {
+                    importError = "The queue supports up to 20 photos."
+                    break
+                }
+                let prepared = try CompanionPhotoImport.prepare(data)
+                networkService.enqueuePhoto(
+                    fileURL: prepared.url,
+                    filename: prepared.name,
+                    metadata: nil,
+                    uploadMetadata: prepared.uploadMetadata
+                )
+            } catch {
+                importError = error.localizedDescription
+            }
+        }
     }
 
     private func exportModel(_ workspace: WorkspaceDocument) {

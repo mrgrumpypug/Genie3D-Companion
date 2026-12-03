@@ -129,8 +129,6 @@ public struct TransfersView: View {
             }
             .navigationTitle("Activity")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(GenieTokens.Colors.bgPanel, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
             #if DEBUG
             .onAppear {
                 if ProcessInfo.processInfo.arguments.contains("-transfers-fixture") {

@@ -56,8 +56,6 @@ public struct DesktopProjectItem: Identifiable, Decodable {
             }
             .navigationTitle("Projects")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(GenieTokens.Colors.bgPanel, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if networkService.currentDesktop?.remote == true && networkService.connectionState.isConnected {
