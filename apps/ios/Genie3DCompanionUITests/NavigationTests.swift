@@ -61,17 +61,16 @@ final class NavigationTests: XCTestCase {
             let drawerBtn = app.buttons["sidebar-drawer-button"]
             XCTAssertTrue(drawerBtn.waitForExistence(timeout: 5), "Missing left sidebar button on iPhone")
             drawerBtn.tap()
-            XCTAssertTrue(app.otherElements["sidebar-drawer"].waitForExistence(timeout: 5), "Left sidebar drawer did not open")
+            let drawer = app.otherElements["sidebar-drawer"]
+            XCTAssertTrue(drawer.waitForExistence(timeout: 5), "Left sidebar drawer did not open")
             let sidebarShot = XCTAttachment(screenshot: app.screenshot())
             sidebarShot.name = "Native-Sidebar-\(UIDevice.current.systemVersion)"
             sidebarShot.lifetime = .keepAlways
             add(sidebarShot)
 
-            // Tap Settings inside drawer or Workspace to dismiss drawer
-            let workspaceRow = app.otherElements["sidebar-drawer"].buttons["Workspace"]
-            if workspaceRow.exists {
-                workspaceRow.tap()
-            }
+            let drawerWorkspace = app.buttons["drawer-nav-workspace"]
+            XCTAssertTrue(drawerWorkspace.waitForExistence(timeout: 5), "Missing Workspace row in drawer")
+            drawerWorkspace.tap()
 
             for title in ["Workspace", "Capture", "Projects", "Activity", "Settings"] {
                 XCTAssertTrue(tabs.buttons[title].exists, "Missing native tab: \(title)")

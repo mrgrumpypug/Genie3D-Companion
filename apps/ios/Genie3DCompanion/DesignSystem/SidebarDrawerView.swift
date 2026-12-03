@@ -95,6 +95,7 @@ import SwiftUI
                                 )
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("drawer-nav-\(section.title.lowercased())")
                         }
                     }
 
@@ -208,6 +209,7 @@ import SwiftUI
                 .fill(GenieTokens.Colors.borderSubtle)
                 .frame(width: 1)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-drawer")
         .task {
             if networkService.connectionState.isConnected && workspaceModel.projects.isEmpty {
