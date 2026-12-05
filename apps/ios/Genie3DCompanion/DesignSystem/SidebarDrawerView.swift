@@ -103,18 +103,22 @@ import SwiftUI
 
     public var body: some View {
         ZStack(alignment: .bottom) {
-            // Full-bleed obsidian canvas with subtle right-anchored atmospheric glow
+            // Full-bleed translucent frosted backdrop over the blurred live app
             ZStack {
-                Color(hex: 0x050508).ignoresSafeArea()
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
+                Color.black.opacity(0.68)
+                    .ignoresSafeArea()
                 RadialGradient(
                     colors: [
-                        Color(hex: 0x0E3A54).opacity(0.38),
-                        Color(hex: 0x091A2B).opacity(0.16),
+                        Color(hex: 0x0E3A54).opacity(0.26),
+                        Color(hex: 0x091A2B).opacity(0.10),
                         .clear
                     ],
-                    center: UnitPoint(x: 0.90, y: 0.34),
+                    center: UnitPoint(x: 0.92, y: 0.30),
                     startRadius: 10,
-                    endRadius: 280
+                    endRadius: 300
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -123,8 +127,8 @@ import SwiftUI
             // Main scrollable typography-first navigation & projects list
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Compact desktop-parity quick links
-                    VStack(alignment: .leading, spacing: 4) {
+                    // Compact desktop-parity quick links (larger borderless style)
+                    VStack(alignment: .leading, spacing: 8) {
                         quickNavRow(
                             title: "Workspace",
                             systemImage: "square.grid.2x2",
@@ -163,10 +167,10 @@ import SwiftUI
                     // Pinned section (shown when pinned projects exist)
                     if !pinnedProjects.isEmpty {
                         sectionHeader("Pinned")
-                            .padding(.top, 24)
-                            .padding(.bottom, 6)
+                            .padding(.top, 28)
+                            .padding(.bottom, 10)
 
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             ForEach(visiblePinnedProjects) { project in
                                 projectRow(project, pinned: true)
                             }
@@ -184,7 +188,7 @@ import SwiftUI
                                 } label: {
                                     Text(showAllPinned && pinnedProjects.count > 3 ? "Show less" : "See all")
                                         .font(.system(size: 16, weight: .regular))
-                                        .foregroundStyle(GenieTokens.Colors.textMuted)
+                                        .foregroundStyle(Color.white.opacity(0.45))
                                         .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget, alignment: .leading)
                                         .contentShape(Rectangle())
                                 }
@@ -195,11 +199,11 @@ import SwiftUI
 
                     // Projects section (matches desktop Project Hub & reference Chats list)
                     sectionHeader("Projects")
-                        .padding(.top, 24)
-                        .padding(.bottom, 6)
+                        .padding(.top, 28)
+                        .padding(.bottom, 10)
 
                     if !unpinnedProjects.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             ForEach(unpinnedProjects.prefix(16)) { project in
                                 projectRow(project, pinned: false)
                             }
@@ -210,7 +214,7 @@ import SwiftUI
                             } label: {
                                 Text("See all")
                                     .font(.system(size: 16, weight: .regular))
-                                    .foregroundStyle(GenieTokens.Colors.textMuted)
+                                    .foregroundStyle(Color.white.opacity(0.45))
                                     .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
@@ -237,27 +241,27 @@ import SwiftUI
                     } else {
                         Text(searchQuery.isEmpty ? "No projects yet" : "No matching projects")
                             .font(.system(size: 15, weight: .regular))
-                            .foregroundStyle(GenieTokens.Colors.textMuted)
+                            .foregroundStyle(Color.white.opacity(0.45))
                             .padding(.vertical, 8)
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 24)
                 .padding(.top, 18)
-                .padding(.bottom, 132)
+                .padding(.bottom, 140)
             }
 
             // Top soft scroll fade
             VStack {
                 LinearGradient(
                     colors: [
-                        Color(hex: 0x050508),
-                        Color(hex: 0x050508).opacity(0.82),
+                        Color.black.opacity(0.72),
+                        Color.black.opacity(0.35),
                         .clear
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 52)
+                .frame(height: 60)
                 .ignoresSafeArea(edges: .top)
                 Spacer()
             }
@@ -267,13 +271,13 @@ import SwiftUI
             LinearGradient(
                 colors: [
                     .clear,
-                    Color(hex: 0x050508).opacity(0.86),
-                    Color(hex: 0x050508)
+                    Color.black.opacity(0.65),
+                    Color.black.opacity(0.90)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 140)
+            .frame(height: 150)
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
 
@@ -419,8 +423,8 @@ import SwiftUI
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(GenieTokens.Colors.textPrimary)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.95))
     }
 
     private func quickNavRow(
@@ -431,23 +435,18 @@ import SwiftUI
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 18) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(active ? GenieTokens.Colors.blueLight : GenieTokens.Colors.textSecondary)
-                    .frame(width: 22)
+                    .font(.system(size: 21, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.95))
+                    .frame(width: 28)
                 Text(title)
-                    .font(.system(size: 17, weight: active ? .medium : .regular))
-                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.95))
                     .lineLimit(1)
                 Spacer()
             }
-            .padding(.horizontal, active ? 10 : 0)
-            .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-            .background(
-                active ? Color.white.opacity(0.06) : .clear,
-                in: RoundedRectangle(cornerRadius: GenieTokens.Radius.row, style: .continuous)
-            )
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -473,7 +472,7 @@ import SwiftUI
             HStack(spacing: 10) {
                 Text(project.name)
                     .font(.system(size: 17, weight: active ? .medium : .regular))
-                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                    .foregroundStyle(Color.white.opacity(0.95))
                     .lineLimit(1)
                 Spacer()
                 if active {
@@ -482,12 +481,7 @@ import SwiftUI
                         .frame(width: 6, height: 6)
                 }
             }
-            .padding(.horizontal, active ? 10 : 0)
             .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-            .background(
-                active ? Color.white.opacity(0.06) : .clear,
-                in: RoundedRectangle(cornerRadius: GenieTokens.Radius.row, style: .continuous)
-            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

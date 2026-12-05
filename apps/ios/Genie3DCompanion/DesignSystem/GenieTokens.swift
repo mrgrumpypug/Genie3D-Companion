@@ -87,6 +87,15 @@ public enum GenieTokens {
         public static let minTouchTarget: CGFloat = 44
         public static let omniboxMaxWidth: CGFloat = 640
     }
+
+    public enum Typography {
+        public static func wordmark(size: CGFloat) -> Font {
+            if UIFont(name: "Inter-ExtraBold", size: size) != nil {
+                return .custom("Inter-ExtraBold", size: size)
+            }
+            return .system(size: size, weight: .heavy, design: .default)
+        }
+    }
 }
 
 public extension Color {

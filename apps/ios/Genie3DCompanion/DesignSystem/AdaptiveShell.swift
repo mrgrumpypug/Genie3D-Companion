@@ -63,88 +63,81 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
     }
 
     private var compactTabShell: some View {
-        GeometryReader { proxy in
-            let drawerWidth = min(336, proxy.size.width * 0.86)
+        ZStack(alignment: .leading) {
+            TabView(selection: $selectedTab) {
+                HomeView(
+                    selectedTab: $selectedTab,
+                    onOpenSidebar: { openSidebar() },
+                    onOpenPairing: { showPairingSheet = true }
+                )
+                .safeAreaInset(edge: .bottom) {
+                    miniPlayerInset
+                }
+                .tabItem {
+                    Label(CompanionSection.workspace.title, systemImage: CompanionSection.workspace.systemImage)
+                }
+                .tag(CompanionSection.workspace.rawValue)
 
-            ZStack(alignment: .leading) {
-                TabView(selection: $selectedTab) {
-                    HomeView(
-                        selectedTab: $selectedTab,
-                        onOpenSidebar: { openSidebar() },
-                        onOpenPairing: { showPairingSheet = true }
-                    )
+                CaptureView()
+                    .tabItem {
+                        Label(CompanionSection.capture.title, systemImage: CompanionSection.capture.systemImage)
+                    }
+                    .tag(CompanionSection.capture.rawValue)
+
+                ProjectsView(selectedTab: $selectedTab, scope: $projectsScope)
                     .safeAreaInset(edge: .bottom) {
                         miniPlayerInset
                     }
                     .tabItem {
-                        Label(CompanionSection.workspace.title, systemImage: CompanionSection.workspace.systemImage)
+                        Label(CompanionSection.projects.title, systemImage: CompanionSection.projects.systemImage)
                     }
-                    .tag(CompanionSection.workspace.rawValue)
+                    .tag(CompanionSection.projects.rawValue)
 
-                    CaptureView()
-                        .tabItem {
-                            Label(CompanionSection.capture.title, systemImage: CompanionSection.capture.systemImage)
-                        }
-                        .tag(CompanionSection.capture.rawValue)
+                TransfersView(selectedTab: $selectedTab)
+                    .tabItem {
+                        Label(CompanionSection.activity.title, systemImage: CompanionSection.activity.systemImage)
+                    }
+                    .tag(CompanionSection.activity.rawValue)
 
-                    ProjectsView(selectedTab: $selectedTab, scope: $projectsScope)
-                        .safeAreaInset(edge: .bottom) {
-                            miniPlayerInset
-                        }
-                        .tabItem {
-                            Label(CompanionSection.projects.title, systemImage: CompanionSection.projects.systemImage)
-                        }
-                        .tag(CompanionSection.projects.rawValue)
-
-                    TransfersView(selectedTab: $selectedTab)
-                        .tabItem {
-                            Label(CompanionSection.activity.title, systemImage: CompanionSection.activity.systemImage)
-                        }
-                        .tag(CompanionSection.activity.rawValue)
-
-                    SettingsView()
-                        .safeAreaInset(edge: .bottom) {
-                            miniPlayerInset
-                        }
-                        .tabItem {
-                            Label(CompanionSection.settings.title, systemImage: CompanionSection.settings.systemImage)
-                        }
-                        .tag(CompanionSection.settings.rawValue)
-                }
-
-                if isSidebarOpen {
-                    Color.black.opacity(0.45)
-                        .ignoresSafeArea()
-                        .onTapGesture { closeSidebar() }
-                        .transition(.opacity)
-                        .zIndex(1)
-
-                    SidebarDrawerView(
-                        selectedTab: $selectedTab,
-                        onClose: { closeSidebar() },
-                        onOpenPairing: { showPairingSheet = true },
-                        onOpenMediaLibrary: {
-                            projectsScope = .media
-                            selectedTab = CompanionSection.projects.rawValue
-                        }
-                    )
-                    .frame(width: drawerWidth)
-                    .shadow(color: .black.opacity(0.6), radius: 28, x: 8, y: 0)
-                    .transition(.move(edge: .leading))
-                    .zIndex(2)
-                }
+                SettingsView()
+                    .safeAreaInset(edge: .bottom) {
+                        miniPlayerInset
+                    }
+                    .tabItem {
+                        Label(CompanionSection.settings.title, systemImage: CompanionSection.settings.systemImage)
+                    }
+                    .tag(CompanionSection.settings.rawValue)
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                    .onEnded { value in
-                        if !isSidebarOpen && value.startLocation.x < 28 && value.translation.width > 56 {
-                            openSidebar()
-                        } else if isSidebarOpen && value.translation.width < -56 {
-                            closeSidebar()
-                        }
+            .blur(radius: isSidebarOpen ? 26 : 0)
+            .scaleEffect(isSidebarOpen ? 0.97 : 1.0)
+            .animation(.spring(response: 0.28, dampingFraction: 0.88), value: isSidebarOpen)
+            .allowsHitTesting(!isSidebarOpen)
+
+            if isSidebarOpen {
+                SidebarDrawerView(
+                    selectedTab: $selectedTab,
+                    onClose: { closeSidebar() },
+                    onOpenPairing: { showPairingSheet = true },
+                    onOpenMediaLibrary: {
+                        projectsScope = .media
+                        selectedTab = CompanionSection.projects.rawValue
                     }
-            )
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .move(edge: .leading)))
+                .zIndex(2)
+            }
         }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                .onEnded { value in
+                    if !isSidebarOpen && value.startLocation.x < 28 && value.translation.width > 56 {
+                        openSidebar()
+                    } else if isSidebarOpen && value.translation.width < -56 {
+                        closeSidebar()
+                    }
+                }
+        )
     }
 
     private func openSidebar() {

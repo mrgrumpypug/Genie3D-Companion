@@ -19,7 +19,11 @@
     <key>CFBundleShortVersionString</key>
     <string>3.0.0</string>
     <key>CFBundleVersion</key>
-    <string>2026120401</string>
+    <string>2026120501</string>
+    <key>UIAppFonts</key>
+    <array>
+        <string>Inter-ExtraBold.ttf</string>
+    </array>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSCameraUsageDescription</key>

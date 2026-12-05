@@ -92,6 +92,10 @@ import UniformTypeIdentifiers
                 VStack(spacing: 0) {
                     topBar
 
+                    if !isFixtureActive && !networkService.connectionState.isConnected {
+                        disconnectedToast
+                    }
+
                     GeometryReader { scrollProxy in
                         let isComposerCentered = displayedWorkspace == nil || displayedWorkspace?.stage == "Input"
                         ScrollView {
@@ -307,8 +311,8 @@ import UniformTypeIdentifiers
 
     private var desktopWordmark: some View {
         Text("Genie 3D")
-            .font(.system(size: 38, weight: .heavy, design: .rounded))
-            .tracking(-1.0)
+            .font(GenieTokens.Typography.wordmark(size: 46))
+            .tracking(-2.0)
             .foregroundStyle(
                 LinearGradient(
                     colors: [
@@ -320,9 +324,66 @@ import UniformTypeIdentifiers
                     endPoint: .bottomTrailing
                 )
             )
-            .shadow(color: GenieTokens.Colors.blueLight.opacity(0.22), radius: 14, x: 0, y: 4)
+            .shadow(color: GenieTokens.Colors.blueLight.opacity(0.28), radius: 10, x: 0, y: 0)
             .padding(.bottom, 6)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private var disconnectedToast: some View {
+        Button(action: onOpenPairing) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(GenieTokens.Colors.statusConnecting)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: GenieTokens.Colors.statusConnecting.opacity(0.7), radius: 5)
+
+                Text(networkService.currentDesktop == nil ? "No desktop connected" : "Desktop offline")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                    .lineLimit(1)
+
+                HStack(spacing: 4) {
+                    Text(networkService.currentDesktop == nil ? "Connect" : "Reconnect")
+                        .font(.system(size: 12, weight: .semibold))
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(GenieTokens.Colors.bluePrimary, in: Capsule())
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .padding(.vertical, 6)
+            .genieGlassSurface(
+                in: Capsule(),
+                tint: GenieTokens.Colors.bluePrimary.opacity(0.10),
+                interactive: true
+            )
+            .overlay(
+                Capsule()
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.24),
+                                GenieTokens.Colors.blueLight.opacity(0.18),
+                                Color.white.opacity(0.06)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+            )
+            .shadow(color: .black.opacity(0.32), radius: 14, x: 0, y: 6)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .accessibilityLabel(networkService.currentDesktop == nil ? "No desktop connected. Connect" : "Desktop offline. Reconnect")
+        .accessibilityIdentifier("disconnected-pairing-toast")
     }
 
     private var topBar: some View {

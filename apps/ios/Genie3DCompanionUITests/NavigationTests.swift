@@ -51,6 +51,7 @@ final class NavigationTests: XCTestCase {
 
         XCTAssertTrue(waitForShell(in: app))
         XCTAssertTrue(app.buttons["pairing-status-pill"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["disconnected-pairing-toast"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.otherElements["desktop-composer"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Your desktop workspace"].exists)
         XCTAssertFalse(app.staticTexts["Image to 3D"].exists)

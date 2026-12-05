@@ -68,48 +68,54 @@ import AVFoundation
                 }
                 .frame(minHeight: GenieTokens.Layout.minTouchTarget)
             } else {
-                Button {
-                    showScanner = true
-                } label: {
-                    HStack {
-                        Image(systemName: "qrcode.viewfinder")
-                        Text("Scan Pairing QR Code")
-                            .fontWeight(.semibold)
+                VStack(spacing: 14) {
+                    Button {
+                        showScanner = true
+                    } label: {
+                        HStack {
+                            Image(systemName: "qrcode.viewfinder")
+                            Text("Scan Pairing QR Code")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
                     }
-                    .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
-                }
-                .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
-                .disabled(pairingBusy)
-                .accessibilityIdentifier("scan-pairing-qr-button")
-
-                TextField("XXXX-XXXX", text: $pairingCode)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .multilineTextAlignment(.center)
-                    .font(.system(size: 28, weight: .bold, design: .monospaced))
+                    .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
                     .disabled(pairingBusy)
-                    .onChange(of: pairingCode) { _, value in
-                        if !value.hasPrefix("https://") {
-                            let upper = value.uppercased()
-                            if upper != value { pairingCode = upper }
-                            if !scannedInvitation.isEmpty && !scannedInvitation.contains("code=\(upper)") {
-                                scannedInvitation = ""
+                    .accessibilityIdentifier("scan-pairing-qr-button")
+
+                    TextField("XXXX-XXXX", text: $pairingCode)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .multilineTextAlignment(.center)
+                        .font(.system(size: 28, weight: .bold, design: .monospaced))
+                        .disabled(pairingBusy)
+                        .onChange(of: pairingCode) { _, value in
+                            if !value.hasPrefix("https://") {
+                                let upper = value.uppercased()
+                                if upper != value { pairingCode = upper }
+                                if !scannedInvitation.isEmpty && !scannedInvitation.contains("code=\(upper)") {
+                                    scannedInvitation = ""
+                                }
                             }
                         }
+
+                    Button {
+                        startPairing(scannedInvitation.isEmpty ? pairingCode : scannedInvitation)
+                    } label: {
+                        Text(pairingBusy ? "Waiting for desktop approval…" : "Pair with desktop")
+                            .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
                     }
+                    .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
+                    .disabled(pairingBusy || pairingCode.count < 8)
 
-                Button(pairingBusy ? "Waiting for desktop approval…" : "Pair with desktop") {
-                    startPairing(scannedInvitation.isEmpty ? pairingCode : scannedInvitation)
+                    if !pairingMessage.isEmpty {
+                        Text(pairingMessage)
+                            .font(.callout)
+                            .accessibilityLabel(pairingMessage)
+                    }
                 }
-                .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
-                .disabled(pairingBusy || pairingCode.count < 8)
-                .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
-
-                if !pairingMessage.isEmpty {
-                    Text(pairingMessage)
-                        .font(.callout)
-                        .accessibilityLabel(pairingMessage)
-                }
+                .padding(.vertical, 6)
+                .listRowSeparator(.hidden)
 
                 DisclosureGroup("Manual LAN Setup", isExpanded: $showManualPairing) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -134,6 +140,7 @@ import AVFoundation
                     }
                     .padding(.vertical, 4)
                 }
+                .listRowSeparator(.hidden)
             }
         } header: {
             Text("Device Pairing")
