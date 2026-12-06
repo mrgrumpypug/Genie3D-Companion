@@ -16,15 +16,17 @@ struct ARViewContainer: UIViewRepresentable {
 
 public struct CaptureView: View {
     @StateObject private var tracker = OrbitScanTracker()
+    @ObservedObject private var session = CaptureSessionModel.shared
     @ObservedObject private var networkService = NetworkService.shared
 
     private let arSession = ARSession()
     @State private var trackingStatusText: String = "Starting ARKit..."
     @State private var isTrackingOptimal: Bool = false
-    @State private var capturedCount: Int = 0
     @State private var selectedPass: String = "Eye Level"
     @State private var showFlash: Bool = false
     @State private var scanCoordinator: Coordinator?
+    @State private var showReviewSheet: Bool = false
+    @State private var showDiscardConfirmation: Bool = false
 
     public init() {}
 
@@ -55,21 +57,46 @@ public struct CaptureView: View {
 
                     Spacer()
 
-                    HStack(spacing: 6) {
-                        Image(systemName: "photo.stack")
-                            .foregroundStyle(GenieTokens.Colors.blueLight)
-                        Text("\(capturedCount)")
-                            .fontWeight(.bold)
-                            .monospacedDigit()
+                    Button {
+                        if !session.stagedFrames.isEmpty {
+                            showReviewSheet = true
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "photo.stack")
+                                .foregroundStyle(GenieTokens.Colors.blueLight)
+                            Text("\(session.stagedFrames.count)")
+                                .fontWeight(.bold)
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: 14))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .foregroundStyle(GenieTokens.Colors.textPrimary)
+                        .smokedGlass(cornerRadius: GenieTokens.Radius.row)
                     }
-                    .font(.system(size: 14))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .foregroundStyle(GenieTokens.Colors.textPrimary)
-                    .smokedGlass(cornerRadius: GenieTokens.Radius.row)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Review \(session.stagedFrames.count) staged photos")
+                    .accessibilityIdentifier("capture-review-button")
                 }
                 .padding(.horizontal)
                 .padding(.top, 8)
+
+                if let status = session.lastStatusMessage {
+                    Text(status)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(GenieTokens.Colors.textPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
+                        .padding(.top, 6)
+                        .transition(.opacity)
+                        .onAppear {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                session.clearStatusMessage()
+                            }
+                        }
+                }
 
                 Spacer()
 
@@ -84,7 +111,38 @@ public struct CaptureView: View {
                 }
                 .pickerStyle(SegmentedPickerStyle())
                 .padding(.horizontal, 40)
-                .padding(.bottom, 12)
+                .padding(.bottom, 10)
+
+                if !session.stagedFrames.isEmpty {
+                    HStack(spacing: 10) {
+                        Button {
+                            showReviewSheet = true
+                        } label: {
+                            Label("Review", systemImage: "photo.on.rectangle.angled")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(GenieTokens.Colors.textPrimary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                        }
+                        .genieGlassButton(prominent: false)
+
+                        Button {
+                            sendStagedToQueue()
+                        } label: {
+                            Label("Send (\(session.stagedFrames.count))", systemImage: "paperplane.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                        }
+                        .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
+                        .accessibilityIdentifier("capture-send-button")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
+                    .padding(.bottom, 10)
+                }
 
                 GenieGlassGroup(spacing: 36) {
                     HStack(spacing: 36) {
@@ -106,6 +164,7 @@ public struct CaptureView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("capture-auto-toggle")
 
                         Button(action: triggerManualCapture) {
                             ZStack {
@@ -125,10 +184,15 @@ public struct CaptureView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Capture frame")
+                        .accessibilityIdentifier("capture-shutter-button")
 
                         Button {
-                            tracker.resetSession()
-                            capturedCount = 0
+                            if session.stagedFrames.isEmpty {
+                                tracker.setAutoShutter(enabled: false)
+                                tracker.resetSession()
+                            } else {
+                                showDiscardConfirmation = true
+                            }
                         } label: {
                             VStack(spacing: 4) {
                                 Image(systemName: "arrow.counterclockwise")
@@ -141,6 +205,7 @@ public struct CaptureView: View {
                             .genieGlassSurface(in: Circle(), interactive: true)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("capture-reset-button")
                     }
                 }
                 .padding(.bottom, 24)
@@ -151,12 +216,159 @@ public struct CaptureView: View {
         }
         .onDisappear {
             arSession.pause()
+            tracker.setAutoShutter(enabled: false)
             tracker.delegate = nil
             scanCoordinator = nil
         }
+        .confirmationDialog(
+            "Discard \(session.stagedFrames.count) captured \(session.stagedFrames.count == 1 ? "photo" : "photos")?",
+            isPresented: $showDiscardConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Discard & Reset", role: .destructive) {
+                tracker.setAutoShutter(enabled: false)
+                session.discardAll()
+                tracker.resetSession()
+            }
+            Button("Keep Photos", role: .cancel) {}
+        } message: {
+            Text("Staged photos have not been sent to the desktop queue yet.")
+        }
+        .sheet(isPresented: $showReviewSheet) {
+            captureReviewSheet
+        }
+    }
+
+    private var captureReviewSheet: some View {
+        NavigationStack {
+            ZStack {
+                GenieTokens.Colors.bgBase.ignoresSafeArea()
+
+                if session.stagedFrames.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo.stack")
+                            .font(.system(size: 40))
+                            .foregroundStyle(GenieTokens.Colors.textMuted)
+                        Text("No Staged Photos")
+                            .font(.headline)
+                            .foregroundStyle(GenieTokens.Colors.textPrimary)
+                        Text("Take photos with the shutter or enable Auto to stage frames here before sending.")
+                            .font(.footnote)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(GenieTokens.Colors.textMuted)
+                            .padding(.horizontal, 32)
+                    }
+                } else {
+                    List {
+                        ForEach(session.stagedFrames) { frame in
+                            HStack(spacing: 12) {
+                                if let uiImage = UIImage(contentsOfFile: frame.fileURL.path) {
+                                    Image(uiImage: uiImage)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 52, height: 52)
+                                        .clipShape(RoundedRectangle(cornerRadius: GenieTokens.Radius.sm, style: .continuous))
+                                } else {
+                                    RoundedRectangle(cornerRadius: GenieTokens.Radius.sm, style: .continuous)
+                                        .fill(GenieTokens.Colors.bgElevated)
+                                        .frame(width: 52, height: 52)
+                                        .overlay {
+                                            Image(systemName: "photo")
+                                                .foregroundStyle(GenieTokens.Colors.textMuted)
+                                        }
+                                }
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(frame.filename)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(GenieTokens.Colors.textPrimary)
+                                        .lineLimit(1)
+                                    Text("\(frame.passLabel) · \(frame.uploadMetadata.encodedWidth)×\(frame.uploadMetadata.encodedHeight)")
+                                        .font(.caption)
+                                        .foregroundStyle(GenieTokens.Colors.textSecondary)
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(frame.uploadMetadata.encodedBytes), countStyle: .file))
+                                        .font(.caption2)
+                                        .foregroundStyle(GenieTokens.Colors.textMuted)
+                                }
+
+                                Spacer()
+
+                                Button(role: .destructive) {
+                                    session.removeFrame(id: frame.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(GenieTokens.Colors.statusError)
+                                }
+                                .buttonStyle(.borderless)
+                                .minTouchTarget()
+                                .accessibilityLabel("Remove \(frame.filename)")
+                            }
+                            .padding(.vertical, 4)
+                            .listRowBackground(GenieTokens.Colors.bgPanel)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button("Remove", role: .destructive) {
+                                    session.removeFrame(id: frame.id)
+                                }
+                            }
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .navigationTitle("Captured Photos (\(session.stagedFrames.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Discard All", role: .destructive) {
+                        tracker.setAutoShutter(enabled: false)
+                        session.discardAll()
+                        tracker.resetSession()
+                        showReviewSheet = false
+                    }
+                    .disabled(session.stagedFrames.isEmpty)
+                    .accessibilityIdentifier("capture-discard-all-button")
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") {
+                        showReviewSheet = false
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if !session.stagedFrames.isEmpty {
+                    Button {
+                        sendStagedToQueue()
+                        showReviewSheet = false
+                    } label: {
+                        Label(
+                            "Send \(session.stagedFrames.count) \(session.stagedFrames.count == 1 ? "Photo" : "Photos") to Queue",
+                            systemImage: "paperplane.fill"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(GenieTokens.Colors.bluePrimary)
+                    .padding()
+                    .background(GenieTokens.Colors.bgPanel)
+                    .accessibilityIdentifier("capture-sheet-send-button")
+                }
+            }
+        }
+    }
+
+    private func sendStagedToQueue() {
+        tracker.setAutoShutter(enabled: false)
+        _ = session.sendAll(to: networkService)
+        tracker.resetSession()
     }
 
     private func setupAR() {
+        guard ARWorldTrackingConfiguration.isSupported else {
+            isTrackingOptimal = false
+            trackingStatusText = "ARKit unavailable on this device"
+            return
+        }
         let configuration = ARWorldTrackingConfiguration()
         configuration.worldAlignment = .gravity
         configuration.isAutoFocusEnabled = true
@@ -176,20 +388,19 @@ public struct CaptureView: View {
         let pose = CameraPose(position: pos, orientation: rot)
         let mat = camera.intrinsics
         let intrinsics = CameraIntrinsics(fx: mat[0, 0], fy: mat[1, 1], cx: mat[2, 0], cy: mat[2, 1])
-        saveAndEnqueue(frame: currentFrame, pose: pose, intrinsics: intrinsics)
+        captureFrame(frame: currentFrame, pose: pose, intrinsics: intrinsics)
     }
 
-    func saveAndEnqueue(frame: ARFrame, pose: CameraPose, intrinsics: CameraIntrinsics) {
+    func captureFrame(frame: ARFrame, pose: CameraPose, intrinsics: CameraIntrinsics) {
         showFlash = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
             self.showFlash = false
         }
 
-        capturedCount += 1
-        let frameNumber = capturedCount
+        let frameNumber = session.reserveNextFrameNumber()
+        let passLabel = selectedPass
         let qualityMode = UploadQualityPreferences.currentMode()
         let pixelBuffer = frame.capturedImage
-        let transform = frame.camera.transform
         let cameraIntrinsics = frame.camera.intrinsics
         let resolvedPose = pose
         let resolvedIntrinsics = CameraIntrinsics(
@@ -198,7 +409,7 @@ public struct CaptureView: View {
             cx: cameraIntrinsics[2, 0],
             cy: cameraIntrinsics[2, 1]
         )
-        _ = (transform, intrinsics)
+        _ = intrinsics
 
         DispatchQueue.global(qos: .userInitiated).async {
             guard let prepared = try? ImageCompressor.prepareARPixelBuffer(pixelBuffer, mode: qualityMode) else {
@@ -239,12 +450,16 @@ public struct CaptureView: View {
                 exifBaked: uploadMeta.exifBaked
             )
 
-            NetworkService.shared.enqueuePhoto(
+            let staged = StagedCaptureFrame(
                 fileURL: fileURL,
                 filename: filename,
+                passLabel: passLabel,
                 metadata: metadata,
                 uploadMetadata: uploadMeta
             )
+            Task { @MainActor in
+                CaptureSessionModel.shared.addStagedFrame(staged)
+            }
         }
     }
 
@@ -257,7 +472,7 @@ public struct CaptureView: View {
 
         func orbitScanDidTriggerAutoCapture(frame: ARFrame, pose: CameraPose, intrinsics: CameraIntrinsics) {
             DispatchQueue.main.async {
-                self.parent.saveAndEnqueue(frame: frame, pose: pose, intrinsics: intrinsics)
+                self.parent.captureFrame(frame: frame, pose: pose, intrinsics: intrinsics)
             }
         }
 

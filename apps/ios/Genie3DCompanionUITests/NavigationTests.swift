@@ -262,4 +262,90 @@ final class NavigationTests: XCTestCase {
 
         XCTAssertTrue(scanBtn.waitForExistence(timeout: 5), "Pairing sheet did not return after dismissing scanner")
     }
+
+    @MainActor func testTransferQueuePauseAndClearControls() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-transfers-fixture")
+        app.launch()
+
+        navigateToSection("Activity", in: app)
+        XCTAssertTrue(app.staticTexts["Queued · Waiting for connection"].waitForExistence(timeout: 10))
+
+        let pauseResumeBtn = app.buttons["transfers-pause-resume-button"]
+        XCTAssertTrue(pauseResumeBtn.waitForExistence(timeout: 5), "Missing Pause/Resume button in Activity")
+        let clearBtn = app.buttons["transfers-clear-queue-button"]
+        XCTAssertTrue(clearBtn.exists, "Missing Clear Queue button in Activity")
+
+        let activityShot = XCTAttachment(screenshot: app.screenshot())
+        activityShot.name = "Activity-Queue-Controls-\(UIDevice.current.systemVersion)"
+        activityShot.lifetime = .keepAlways
+        add(activityShot)
+
+        pauseResumeBtn.tap()
+        XCTAssertTrue(app.staticTexts["Paused"].waitForExistence(timeout: 5), "Queue item did not pause")
+
+        clearBtn.tap()
+        XCTAssertTrue(app.staticTexts["No Transfers in Queue"].waitForExistence(timeout: 5), "Queue did not clear")
+    }
+
+    @MainActor func testMiniPlayerQueuePauseAndClearControls() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-transfers-fixture")
+        app.launch()
+
+        XCTAssertTrue(waitForShell(in: app))
+        let toggleBtn = app.buttons["mini-player-toggle-button"]
+        XCTAssertTrue(toggleBtn.waitForExistence(timeout: 10), "Mini-player did not appear")
+        toggleBtn.tap()
+
+        let pauseBtn = app.buttons["mini-player-pause-all"]
+        XCTAssertTrue(pauseBtn.waitForExistence(timeout: 5), "Missing mini-player Pause button")
+        let clearBtn = app.buttons["mini-player-clear-queue"]
+        XCTAssertTrue(clearBtn.exists, "Missing mini-player Clear Queue button")
+
+        let miniPlayerShot = XCTAttachment(screenshot: app.screenshot())
+        miniPlayerShot.name = "MiniPlayer-Queue-Controls-\(UIDevice.current.systemVersion)"
+        miniPlayerShot.lifetime = .keepAlways
+        add(miniPlayerShot)
+
+        pauseBtn.tap()
+        XCTAssertTrue(app.staticTexts["Paused"].waitForExistence(timeout: 5), "Mini-player item did not pause")
+
+        clearBtn.tap()
+        XCTAssertFalse(app.otherElements["generation-mini-player"].waitForExistence(timeout: 2), "Mini-player should hide after clearing queue")
+    }
+
+    @MainActor func testCaptureStagesBeforeSendingAndCanDiscard() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-capture-fixture")
+        app.launch()
+
+        navigateToSection("Capture", in: app)
+
+        XCTAssertTrue(app.buttons["capture-auto-toggle"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Auto: OFF"].waitForExistence(timeout: 5), "Auto-shutter should default OFF")
+
+        let sendBtn = app.buttons["capture-send-button"]
+        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5), "Missing Send staged photos button")
+
+        let captureShot = XCTAttachment(screenshot: app.screenshot())
+        captureShot.name = "Capture-Staged-\(UIDevice.current.systemVersion)"
+        captureShot.lifetime = .keepAlways
+        add(captureShot)
+
+        let reviewBtn = app.buttons["capture-review-button"]
+        XCTAssertTrue(reviewBtn.exists, "Missing Review staged photos button")
+        reviewBtn.tap()
+
+        let discardAllBtn = app.buttons["capture-discard-all-button"]
+        XCTAssertTrue(discardAllBtn.waitForExistence(timeout: 5), "Missing Discard All button in review sheet")
+
+        let reviewShot = XCTAttachment(screenshot: app.screenshot())
+        reviewShot.name = "Capture-Review-Sheet-\(UIDevice.current.systemVersion)"
+        reviewShot.lifetime = .keepAlways
+        add(reviewShot)
+
+        discardAllBtn.tap()
+        XCTAssertFalse(app.buttons["capture-send-button"].waitForExistence(timeout: 3), "Send button should disappear after discarding staged photos")
+    }
 }

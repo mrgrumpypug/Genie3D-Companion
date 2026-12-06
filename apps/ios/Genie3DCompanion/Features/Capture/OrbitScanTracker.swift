@@ -17,7 +17,7 @@ public final class OrbitScanTracker: NSObject, ARSessionDelegate, ObservableObje
 
     public let totalSectors: Int = 36
     @Published public private(set) var coveredSectors: Set<Int> = []
-    @Published public private(set) var isAutoShutterEnabled: Bool = true
+    @Published public private(set) var isAutoShutterEnabled: Bool = false
     @Published public private(set) var objectCenter: simd_float3?
 
     private var lastCapturedPosition: simd_float3?

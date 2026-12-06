@@ -401,6 +401,115 @@ final class Genie3DCompanionTests: XCTestCase {
         wait(for: [expectation], timeout: 3.0)
     }
 
+    func testOrbitScanTrackerAutoShutterDefaultsOff() {
+        let tracker = OrbitScanTracker()
+        XCTAssertFalse(tracker.isAutoShutterEnabled)
+        tracker.setAutoShutter(enabled: true)
+        XCTAssertTrue(tracker.isAutoShutterEnabled)
+        tracker.setAutoShutter(enabled: false)
+        XCTAssertFalse(tracker.isAutoShutterEnabled)
+    }
+
+    @MainActor
+    func testCaptureSessionModelStagesDiscardsAndSendsExplicitly() async throws {
+        let network = NetworkService.shared
+        await network.clearQueue()
+        let session = CaptureSessionModel()
+        let tempDir = FileManager.default.temporaryDirectory
+        let data = try makeTestJPEG(width: 64, height: 64, exifOrientation: 1, quality: 0.8)
+
+        let url1 = tempDir.appendingPathComponent("unit-stage-1-\(UUID().uuidString).jpg")
+        let url2 = tempDir.appendingPathComponent("unit-stage-2-\(UUID().uuidString).jpg")
+        try data.write(to: url1, options: .atomic)
+        try data.write(to: url2, options: .atomic)
+
+        let uploadMeta = UploadImageMetadata(
+            uploadMode: .compressed,
+            originalWidth: 64,
+            originalHeight: 64,
+            originalBytes: data.count,
+            encodedWidth: 64,
+            encodedHeight: 64,
+            encodedBytes: data.count,
+            exifBaked: true
+        )
+
+        let frame1 = StagedCaptureFrame(
+            fileURL: url1,
+            filename: "orbit-1.jpg",
+            passLabel: "Eye Level",
+            metadata: CapturedFrameMetadata(filename: "orbit-1.jpg", checksumSha256: "", width: 64, height: 64),
+            uploadMetadata: uploadMeta
+        )
+        let frame2 = StagedCaptureFrame(
+            fileURL: url2,
+            filename: "orbit-2.jpg",
+            passLabel: "Upper",
+            metadata: CapturedFrameMetadata(filename: "orbit-2.jpg", checksumSha256: "", width: 64, height: 64),
+            uploadMetadata: uploadMeta
+        )
+
+        session.addStagedFrame(frame1)
+        session.addStagedFrame(frame2)
+        XCTAssertEqual(session.stagedFrames.count, 2)
+        // Staging must NOT automatically enqueue into NetworkService.
+        XCTAssertTrue(network.uploadQueue.isEmpty)
+
+        session.removeFrame(id: frame1.id)
+        XCTAssertEqual(session.stagedFrames.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url1.path))
+
+        let sentCount = session.sendAll(to: network)
+        XCTAssertEqual(sentCount, 1)
+        XCTAssertTrue(session.stagedFrames.isEmpty)
+
+        // Allow DispatchQueue.main.async inside enqueuePhoto to drain.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(network.uploadQueue.count, 1)
+        XCTAssertEqual(network.uploadQueue.first?.filename, "orbit-2.jpg")
+
+        await network.clearQueue()
+        XCTAssertTrue(network.uploadQueue.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url2.path))
+    }
+
+    @MainActor
+    func testNetworkServiceOfflinePauseResumeRemoveAndClearQueue() async throws {
+        let network = NetworkService.shared
+        await network.clearQueue()
+
+        let tempDir = FileManager.default.temporaryDirectory
+        let data = try makeTestJPEG(width: 48, height: 48, exifOrientation: 1, quality: 0.8)
+        let url1 = tempDir.appendingPathComponent("unit-queue-1-\(UUID().uuidString).jpg")
+        let url2 = tempDir.appendingPathComponent("unit-queue-2-\(UUID().uuidString).jpg")
+        try data.write(to: url1, options: .atomic)
+        try data.write(to: url2, options: .atomic)
+
+        network.enqueuePhoto(fileURL: url1, filename: "q1.jpg", metadata: nil)
+        network.enqueuePhoto(fileURL: url2, filename: "q2.jpg", metadata: nil)
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(network.uploadQueue.count, 2)
+        XCTAssertEqual(network.uploadQueue[0].status, .waitingForConnection)
+
+        await network.pauseQueue()
+        XCTAssertTrue(network.isQueuePaused)
+        XCTAssertTrue(network.uploadQueue.allSatisfy { $0.status == .paused })
+
+        await network.resumeQueue()
+        XCTAssertFalse(network.isQueuePaused)
+        XCTAssertTrue(network.uploadQueue.allSatisfy { $0.status == .waitingForConnection })
+
+        let firstID = network.uploadQueue[0].id
+        await network.removeTransfer(firstID)
+        XCTAssertEqual(network.uploadQueue.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url1.path))
+
+        await network.clearQueue()
+        XCTAssertTrue(network.uploadQueue.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url2.path))
+    }
+
     private func makeTestPixelBuffer(width: Int, height: Int) throws -> CVPixelBuffer {
         var pixelBuffer: CVPixelBuffer?
         let attrs: [CFString: Any] = [

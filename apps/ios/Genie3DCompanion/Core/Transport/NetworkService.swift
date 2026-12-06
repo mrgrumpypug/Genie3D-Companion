@@ -10,12 +10,15 @@ public final class NetworkService: ObservableObject {
     @Published public var connectionRoute: ConnectionRoute = .offline
     @Published public var currentDesktop: PairedDesktop?
     @Published public var uploadQueue: [TransferQueueItem] = []
+    @Published public var isQueuePaused: Bool = false
 
     @Published public var generationMessage = ""
     @Published public var generationProgress = 0.0
     @Published public var generationRunning = false
 
     private var remoteUploadID: String?
+    private var activeLocalUploadID: String?
+    private var activeLocalUploadTask: URLSessionUploadTask?
     private var verifiedTransfers: [String: String] = [:]
     private var generationTask: Task<Void, Never>?
     private var heartbeatChecking = false
@@ -157,7 +160,11 @@ public final class NetworkService: ObservableObject {
         for index in uploadQueue.indices where uploadQueue[index].status != .uploadedAndVerified {
             uploadQueue[index].status = .cancelled
         }
+        activeLocalUploadTask?.cancel()
+        activeLocalUploadTask = nil
+        activeLocalUploadID = nil
         remoteUploadID = nil
+        isQueuePaused = false
         generationTask?.cancel()
         generationTask = nil
         verifiedTransfers.removeAll()
@@ -392,12 +399,24 @@ public final class NetworkService: ObservableObject {
         return transientMarkers.contains(where: { message.contains($0) }) || statusCode == nil && error != nil && message.isEmpty
     }
 
+    private func removeTemporaryFileIfOwned(_ url: URL) {
+        let tempPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        let filePath = url.standardizedFileURL.path
+        guard filePath.hasPrefix(tempPath) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     @MainActor public func beginNewBatch() {
         guard remoteUploadID == nil,
+              activeLocalUploadID == nil,
               !generationRunning,
               !uploadQueue.contains(where: { $0.status == .uploading }) else { return }
+        for item in uploadQueue {
+            removeTemporaryFileIfOwned(item.localFileURL)
+        }
         uploadQueue.removeAll()
         verifiedTransfers.removeAll()
+        isQueuePaused = false
         generationMessage = ""
         generationProgress = 0
     }
@@ -413,7 +432,9 @@ public final class NetworkService: ObservableObject {
         let sha256String = digest.compactMap { String(format: "%02x", $0) }.joined()
 
         DispatchQueue.main.async {
-            let initialStatus: TransferItemStatus = self.connectionState.isConnected ? .pending : .waitingForConnection
+            let initialStatus: TransferItemStatus = self.isQueuePaused
+                ? .paused
+                : (self.connectionState.isConnected ? .pending : .waitingForConnection)
             let item = TransferQueueItem(
                 localFileURL: fileURL,
                 filename: filename,
@@ -423,44 +444,178 @@ public final class NetworkService: ObservableObject {
                 uploadMetadata: uploadMetadata
             )
             self.uploadQueue.append(item)
-            self.processNextQueueItem()
+            if !self.isQueuePaused {
+                self.processNextQueueItem()
+            }
         }
     }
 
     @MainActor public func controlTransfer(_ id: String, _ action: String) async {
-        guard let index = uploadQueue.firstIndex(where: { $0.id == id }), currentDesktop?.remote == true else { return }
-        let state = uploadQueue[index].status
+        guard let initialIndex = uploadQueue.firstIndex(where: { $0.id == id }) else { return }
+        let state = uploadQueue[initialIndex].status
         guard state != .importing && state != .uploadedAndVerified && state != .cancelled else { return }
-        if remoteUploadID == id {
+
+        if remoteUploadID == id && currentDesktop?.remote == true {
+            var applied = false
             do {
-                guard try await RemotePairingClient.controlUpload(id, action) else { return }
+                applied = try await RemotePairingClient.controlUpload(id, action)
             } catch {
-                uploadQueue[index].errorMessage = error.localizedDescription
-                return
+                if let idx = uploadQueue.firstIndex(where: { $0.id == id }), action != "cancel" {
+                    uploadQueue[idx].errorMessage = error.localizedDescription
+                }
             }
-            guard uploadQueue.indices.contains(index),
-                  uploadQueue[index].id == id,
+            guard let index = uploadQueue.firstIndex(where: { $0.id == id }),
                   ![TransferItemStatus.importing, .cancelled, .uploadedAndVerified].contains(uploadQueue[index].status) else {
                 return
             }
-            uploadQueue[index].status = action == "cancel" ? .cancelled : action == "pause" ? .paused : .uploading
+            if action == "cancel" {
+                uploadQueue[index].status = .cancelled
+                uploadQueue[index].errorMessage = nil
+                uploadQueue[index].progress = 0
+                remoteUploadID = nil
+            } else if applied {
+                if action == "pause" {
+                    uploadQueue[index].status = .paused
+                } else if action == "resume" {
+                    isQueuePaused = false
+                    uploadQueue[index].status = .uploading
+                }
+            }
+        } else if activeLocalUploadID == id {
+            let task = activeLocalUploadTask
+            activeLocalUploadTask = nil
+            activeLocalUploadID = nil
+            uploadQueue[initialIndex].status = action == "cancel" ? .cancelled : .paused
+            uploadQueue[initialIndex].progress = 0
+            uploadQueue[initialIndex].errorMessage = nil
+            task?.cancel()
         } else {
-            uploadQueue[index].status = action == "cancel" ? .cancelled : action == "pause" ? .paused : .pending
+            switch action {
+            case "cancel":
+                uploadQueue[initialIndex].status = .cancelled
+                uploadQueue[initialIndex].progress = 0
+                uploadQueue[initialIndex].errorMessage = nil
+            case "pause":
+                uploadQueue[initialIndex].status = .paused
+            case "resume":
+                isQueuePaused = false
+                uploadQueue[initialIndex].status = connectionState.isConnected ? .pending : .waitingForConnection
+                uploadQueue[initialIndex].errorMessage = nil
+            default:
+                break
+            }
+        }
+
+        if action != "pause" && !isQueuePaused {
+            processNextQueueItem()
+        }
+    }
+
+    @MainActor public func pauseQueue() async {
+        isQueuePaused = true
+        for index in uploadQueue.indices {
+            let status = uploadQueue[index].status
+            if status == .pending || status == .waitingForConnection {
+                uploadQueue[index].status = .paused
+            }
+        }
+        if let activeRemote = remoteUploadID {
+            await controlTransfer(activeRemote, "pause")
+        }
+        if let activeLocal = activeLocalUploadID {
+            await controlTransfer(activeLocal, "pause")
+        }
+    }
+
+    @MainActor public func resumeQueue() async {
+        isQueuePaused = false
+        if let activeRemote = remoteUploadID,
+           let idx = uploadQueue.firstIndex(where: { $0.id == activeRemote }),
+           uploadQueue[idx].status == .paused {
+            await controlTransfer(activeRemote, "resume")
+        }
+        for index in uploadQueue.indices where uploadQueue[index].status == .paused {
+            if uploadQueue[index].id == remoteUploadID { continue }
+            uploadQueue[index].status = connectionState.isConnected ? .pending : .waitingForConnection
+            uploadQueue[index].errorMessage = nil
         }
         processNextQueueItem()
     }
 
-    @MainActor public func cancelAllTransfers() async {
-        let active = remoteUploadID
-        for index in uploadQueue.indices
-        where uploadQueue[index].id != active && [.pending, .waitingForConnection, .paused, .failed].contains(uploadQueue[index].status) {
-            uploadQueue[index].status = .cancelled
+    @MainActor public func removeTransfer(_ id: String) async {
+        if remoteUploadID == id || activeLocalUploadID == id {
+            await controlTransfer(id, "cancel")
         }
-        if let active { await controlTransfer(active, "cancel") }
+        if let index = uploadQueue.firstIndex(where: { $0.id == id }) {
+            let removed = uploadQueue.remove(at: index)
+            removeTemporaryFileIfOwned(removed.localFileURL)
+        }
+        verifiedTransfers.removeValue(forKey: id)
+        if !uploadQueue.contains(where: { [.pending, .waitingForConnection, .uploading, .paused].contains($0.status) }) {
+            isQueuePaused = false
+        }
+        if !isQueuePaused {
+            processNextQueueItem()
+        }
+    }
+
+    @MainActor public func retryTransfer(_ id: String) {
+        guard let index = uploadQueue.firstIndex(where: { $0.id == id }) else { return }
+        guard uploadQueue[index].status == .failed || uploadQueue[index].status == .cancelled else { return }
+        uploadQueue[index].status = connectionState.isConnected ? .pending : .waitingForConnection
+        uploadQueue[index].errorMessage = nil
+        uploadQueue[index].progress = 0
+        isQueuePaused = false
+        processNextQueueItem()
+    }
+
+    @MainActor public func retryFailedTransfers() {
+        var didReset = false
+        for index in uploadQueue.indices where uploadQueue[index].status == .failed {
+            uploadQueue[index].status = connectionState.isConnected ? .pending : .waitingForConnection
+            uploadQueue[index].errorMessage = nil
+            uploadQueue[index].progress = 0
+            didReset = true
+        }
+        if didReset {
+            isQueuePaused = false
+            processNextQueueItem()
+        }
+    }
+
+    @MainActor public func cancelAllTransfers() async {
+        let activeRemote = remoteUploadID
+        let activeLocal = activeLocalUploadID
+        isQueuePaused = false
+        for index in uploadQueue.indices
+        where uploadQueue[index].id != activeRemote
+            && uploadQueue[index].id != activeLocal
+            && [.pending, .waitingForConnection, .paused, .failed].contains(uploadQueue[index].status) {
+            uploadQueue[index].status = .cancelled
+            uploadQueue[index].progress = 0
+            uploadQueue[index].errorMessage = nil
+        }
+        if let activeRemote { await controlTransfer(activeRemote, "cancel") }
+        if let activeLocal { await controlTransfer(activeLocal, "cancel") }
+    }
+
+    @MainActor public func clearQueue() async {
+        await cancelAllTransfers()
+        for item in uploadQueue {
+            removeTemporaryFileIfOwned(item.localFileURL)
+        }
+        uploadQueue.removeAll()
+        verifiedTransfers.removeAll()
+        isQueuePaused = false
+        if !generationRunning {
+            generationMessage = ""
+            generationProgress = 0
+        }
     }
 
     public func processNextQueueItem() {
-        if currentDesktop?.remote == true && remoteUploadID != nil { return }
+        if isQueuePaused { return }
+        if remoteUploadID != nil || activeLocalUploadID != nil { return }
         guard connectionState.isConnected,
               let desktop = currentDesktop,
               let index = uploadQueue.firstIndex(where: { $0.status == .pending || $0.status == .waitingForConnection }) else {
@@ -501,13 +656,20 @@ public final class NetworkService: ObservableObject {
                 await MainActor.run {
                     if self.remoteUploadID == item.id { self.remoteUploadID = nil }
                     guard self.currentDesktop?.deviceId == desktop.deviceId else { return }
-                    guard let i = self.uploadQueue.firstIndex(where: { $0.id == item.id }) else { return }
+                    guard let i = self.uploadQueue.firstIndex(where: { $0.id == item.id }) else {
+                        if !self.isQueuePaused {
+                            self.processNextQueueItem()
+                        }
+                        return
+                    }
                     if let transfer = completedTransfer {
                         self.verifiedTransfers[item.id] = transfer
                     }
-                    if self.uploadQueue[i].status == .cancelled {
+                    if self.uploadQueue[i].status == .cancelled || self.uploadQueue[i].status == .paused {
                         self.uploadQueue[i].errorMessage = nil
-                        self.processNextQueueItem()
+                        if !self.isQueuePaused {
+                            self.processNextQueueItem()
+                        }
                         return
                     }
                     if let completedError {
@@ -531,7 +693,9 @@ public final class NetworkService: ObservableObject {
                         self.uploadQueue[i].progress = 1.0
                         self.uploadQueue[i].errorMessage = nil
                     }
-                    self.processNextQueueItem()
+                    if !self.isQueuePaused {
+                        self.processNextQueueItem()
+                    }
                 }
             }
             return
@@ -566,14 +730,32 @@ public final class NetworkService: ObservableObject {
         let task = urlSession.uploadTask(with: request, from: fileData) { [weak self] _, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
-                guard let currentIndex = self.uploadQueue.firstIndex(where: { $0.id == item.id }) else { return }
+                if self.activeLocalUploadID == item.id {
+                    self.activeLocalUploadID = nil
+                    self.activeLocalUploadTask = nil
+                }
+                guard let currentIndex = self.uploadQueue.firstIndex(where: { $0.id == item.id }) else {
+                    if !self.isQueuePaused {
+                        self.processNextQueueItem()
+                    }
+                    return
+                }
+                if self.uploadQueue[currentIndex].status == .cancelled || self.uploadQueue[currentIndex].status == .paused {
+                    self.uploadQueue[currentIndex].errorMessage = nil
+                    if !self.isQueuePaused {
+                        self.processNextQueueItem()
+                    }
+                    return
+                }
 
                 let statusCode = (response as? HTTPURLResponse)?.statusCode
                 if let statusCode, (200...299).contains(statusCode) {
                     self.uploadQueue[currentIndex].status = .uploadedAndVerified
                     self.uploadQueue[currentIndex].progress = 1.0
                     self.uploadQueue[currentIndex].errorMessage = nil
-                    self.processNextQueueItem()
+                    if !self.isQueuePaused {
+                        self.processNextQueueItem()
+                    }
                 } else if Self.isTransientTransferError(error, statusCode: statusCode) {
                     self.uploadQueue[currentIndex].status = .waitingForConnection
                     self.uploadQueue[currentIndex].progress = 0
@@ -586,10 +768,40 @@ public final class NetworkService: ObservableObject {
                 } else {
                     self.uploadQueue[currentIndex].status = .failed
                     self.uploadQueue[currentIndex].errorMessage = error?.localizedDescription ?? "Server rejected image"
-                    self.processNextQueueItem()
+                    if !self.isQueuePaused {
+                        self.processNextQueueItem()
+                    }
                 }
             }
         }
+        activeLocalUploadID = item.id
+        activeLocalUploadTask = task
         task.resume()
     }
+
+    #if DEBUG
+    @MainActor public func seedDebugQueueForUITests() {
+        guard uploadQueue.isEmpty else { return }
+        uploadQueue = [
+            TransferQueueItem(
+                id: "fixture-waiting",
+                localFileURL: URL(fileURLWithPath: "/tmp/fixture.jpg"),
+                filename: "orbit-frame-01.jpg",
+                checksumSha256: String(repeating: "b", count: 64),
+                status: .waitingForConnection,
+                progress: 0,
+                uploadMetadata: UploadImageMetadata(
+                    uploadMode: .compressed,
+                    originalWidth: 4032,
+                    originalHeight: 3024,
+                    originalBytes: 4_200_000,
+                    encodedWidth: 1600,
+                    encodedHeight: 1200,
+                    encodedBytes: 245_000,
+                    exifBaked: true
+                )
+            )
+        ]
+    }
+    #endif
 }

@@ -20,6 +20,13 @@ import SwiftUI
         workspaceModel.workspace?.job
     }
 
+    private var isQueuePaused: Bool {
+        networkService.isQueuePaused || (
+            !activeQueueItems.isEmpty
+            && activeQueueItems.allSatisfy { $0.status == .paused }
+        )
+    }
+
     public var isVisible: Bool {
         activeJob != nil || !activeQueueItems.isEmpty
     }
@@ -44,6 +51,9 @@ import SwiftUI
         if let uploading = activeQueueItems.first(where: { $0.status == .uploading || $0.status == .importing }) {
             return "Uploading \(uploading.filename)"
         }
+        if isQueuePaused, let paused = activeQueueItems.first(where: { $0.status == .paused }) {
+            return "Paused · \(paused.filename)"
+        }
         if let waiting = activeQueueItems.first(where: { $0.status == .waitingForConnection }) {
             return "Waiting for connection · \(waiting.filename)"
         }
@@ -51,6 +61,12 @@ import SwiftUI
             return "Queued · \(queued.filename)"
         }
         return "Idle"
+    }
+
+    private var summaryIconName: String {
+        if activeJob != nil { return "sparkles" }
+        if isQueuePaused { return "pause.circle.fill" }
+        return "arrow.up.doc"
     }
 
     public var body: some View {
@@ -90,8 +106,8 @@ import SwiftUI
 
                             ForEach(activeQueueItems) { item in
                                 HStack(spacing: 8) {
-                                    Image(systemName: item.status == .waitingForConnection ? "wifi.exclamationmark" : "arrow.up.circle")
-                                        .foregroundStyle(item.status == .waitingForConnection ? GenieTokens.Colors.statusConnecting : GenieTokens.Colors.blueLight)
+                                    Image(systemName: item.status == .waitingForConnection ? "wifi.exclamationmark" : (item.status == .paused ? "pause.circle" : "arrow.up.circle"))
+                                        .foregroundStyle(item.status == .waitingForConnection || item.status == .paused ? GenieTokens.Colors.statusConnecting : GenieTokens.Colors.blueLight)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.filename)
                                             .font(.caption.weight(.medium))
@@ -102,7 +118,7 @@ import SwiftUI
                                             .foregroundStyle(GenieTokens.Colors.textMuted)
                                     }
                                     Spacer()
-                                    if networkService.currentDesktop?.remote == true && [.pending, .uploading, .paused].contains(item.status) {
+                                    if item.status != .importing {
                                         Button {
                                             Task {
                                                 await networkService.controlTransfer(item.id, item.status == .paused ? "resume" : "pause")
@@ -110,13 +126,66 @@ import SwiftUI
                                         } label: {
                                             Image(systemName: item.status == .paused ? "play.fill" : "pause.fill")
                                                 .font(.caption)
+                                                .foregroundStyle(item.status == .paused ? GenieTokens.Colors.statusOnline : GenieTokens.Colors.statusConnecting)
                                         }
+                                        .buttonStyle(.plain)
                                         .minTouchTarget()
+                                        .accessibilityLabel(item.status == .paused ? "Resume \(item.filename)" : "Pause \(item.filename)")
+                                        .accessibilityIdentifier("mini-player-pause-item-\(item.id)")
+
+                                        Button(role: .destructive) {
+                                            Task {
+                                                await networkService.removeTransfer(item.id)
+                                            }
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(GenieTokens.Colors.statusError)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .minTouchTarget()
+                                        .accessibilityLabel("Remove \(item.filename)")
+                                        .accessibilityIdentifier("mini-player-remove-item-\(item.id)")
                                     }
                                 }
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
                                 .background(GenieTokens.Colors.bgElevated.opacity(0.55), in: RoundedRectangle(cornerRadius: GenieTokens.Radius.row))
+                            }
+
+                            if !activeQueueItems.isEmpty {
+                                HStack(spacing: 8) {
+                                    Button {
+                                        Task {
+                                            if isQueuePaused {
+                                                await networkService.resumeQueue()
+                                            } else {
+                                                await networkService.pauseQueue()
+                                            }
+                                        }
+                                    } label: {
+                                        Label(isQueuePaused ? "Resume" : "Pause", systemImage: isQueuePaused ? "play.fill" : "pause.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .frame(maxWidth: .infinity, minHeight: 34)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(isQueuePaused ? GenieTokens.Colors.statusOnline : GenieTokens.Colors.statusConnecting)
+                                    .accessibilityIdentifier("mini-player-pause-all")
+
+                                    Button(role: .destructive) {
+                                        Task {
+                                            await networkService.clearQueue()
+                                            expanded = false
+                                        }
+                                    } label: {
+                                        Label("Clear Queue", systemImage: "trash")
+                                            .font(.caption.weight(.semibold))
+                                            .frame(maxWidth: .infinity, minHeight: 34)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(GenieTokens.Colors.statusError)
+                                    .accessibilityIdentifier("mini-player-clear-queue")
+                                }
                             }
 
                             Button {
@@ -136,7 +205,7 @@ import SwiftUI
                         }
                         .padding(10)
                     }
-                    .frame(maxHeight: 240)
+                    .frame(maxHeight: 280)
                     Divider().background(GenieTokens.Colors.borderSubtle)
                 }
 
@@ -147,8 +216,8 @@ import SwiftUI
                 } label: {
                     VStack(spacing: 6) {
                         HStack(spacing: 10) {
-                            Image(systemName: activeJob != nil ? "sparkles" : "arrow.up.doc")
-                                .foregroundStyle(GenieTokens.Colors.blueLight)
+                            Image(systemName: summaryIconName)
+                                .foregroundStyle(isQueuePaused ? GenieTokens.Colors.statusConnecting : GenieTokens.Colors.blueLight)
                             Text(summaryTitle)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(GenieTokens.Colors.textPrimary)
@@ -185,6 +254,7 @@ import SwiftUI
                     .frame(minHeight: GenieTokens.Layout.minTouchTarget)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("mini-player-toggle-button")
             }
             .background(
                 RoundedRectangle(cornerRadius: GenieTokens.Radius.row, style: .continuous)
@@ -204,6 +274,7 @@ import SwiftUI
                     .stroke(Color(red: 148 / 255, green: 163 / 255, blue: 184 / 255, opacity: 0.17), lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("generation-mini-player")
         }
     }
