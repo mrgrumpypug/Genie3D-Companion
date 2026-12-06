@@ -578,4 +578,77 @@ final class Genie3DCompanionTests: XCTestCase {
         }
         return mutable as Data
     }
+
+    func testGOCTContainerAndOctahedralRoundTrip() throws {
+        let dirs: [SIMD3<Float>] = [
+            SIMD3<Float>(0, 1, 0),
+            SIMD3<Float>(0, -1, 0),
+            SIMD3<Float>(1, 0, 0),
+            SIMD3<Float>(0, 0, 1),
+            simd_normalize(SIMD3<Float>(0.6, -0.5, 0.62))
+        ]
+        for d in dirs {
+            let uv = GOCTContainer.octEncode(d)
+            let back = GOCTContainer.octDecode(u: Double(uv.x), v: Double(uv.y))
+            XCTAssertGreaterThan(simd_dot(d, back), 0.9999)
+        }
+
+        let albedo = Data("WEBP_ALB".utf8)
+        let normal = Data("WEBP_NRM".utf8)
+        let hdrJSON = """
+        {"gridSize":8,"cellPx":256,"normalCellPx":128,"mapping":"oct_full_sphere","albedoOffset":0,"albedoBytes":8,"hasNormals":true,"normalOffset":8,"normalBytes":8,"origTriangles":1200}
+        """
+        let hdrData = Data(hdrJSON.utf8)
+        var blob = Data("GOCT".utf8)
+        blob.append(contentsOf: [1, 0])
+        var lenLE = UInt32(hdrData.count).littleEndian
+        withUnsafeBytes(of: &lenLE) { blob.append(contentsOf: $0) }
+        blob.append(hdrData)
+        blob.append(albedo)
+        blob.append(normal)
+
+        let parsed = try GOCTContainer.parse(blob)
+        XCTAssertEqual(parsed.header.gridSize, 8)
+        XCTAssertEqual(parsed.albedoData, albedo)
+        XCTAssertEqual(parsed.normalData, normal)
+    }
+
+    func testPreview3DMetadataAcceptsOctaAtlasV1() {
+        let meta = Preview3DMetadata(
+            id: "car-imp",
+            revision: 3,
+            sha256: String(repeating: "a", count: 64),
+            size: 240_000,
+            triangles: 120_000,
+            format: "octa_atlas_v1",
+            gridSize: 8,
+            cellPx: 256,
+            hasNormals: true,
+            fallbackGlb: Preview3DFallbackRef(sha256: String(repeating: "b", count: 64), size: 900_000, triangles: 12_000)
+        )
+        XCTAssertTrue(meta.isValid)
+    }
+
+    @MainActor
+    func testRemoteTelemetryStoreDeduplicatesRevisionsAndPreviewReady() {
+        let store = RemoteTelemetryStore.shared
+        store.reset()
+        var revChanges = 0
+        var previewEvents = 0
+        store.onWorkspaceRevisionChanged = { _ in revChanges += 1 }
+        store.onPreviewReady = { _ in previewEvents += 1 }
+
+        let sha = String(repeating: "c", count: 64)
+        store.ingestPush(topic: "workspace_delta", payload: ["workspaceRev": "ep:1"])
+        store.ingestPush(topic: "workspace_delta", payload: ["workspaceRev": "ep:1"])
+        store.ingestPush(topic: "preview_ready", payload: [
+            "previewReady": ["id": "m1", "sha256": sha, "format": "octa_atlas_v1", "size": 200_000, "revision": 1]
+        ])
+        store.ingestPush(topic: "preview_ready", payload: [
+            "previewReady": ["id": "m1", "sha256": sha, "format": "octa_atlas_v1", "size": 200_000, "revision": 1]
+        ])
+        XCTAssertEqual(revChanges, 1)
+        XCTAssertEqual(previewEvents, 1)
+        store.reset()
+    }
 }

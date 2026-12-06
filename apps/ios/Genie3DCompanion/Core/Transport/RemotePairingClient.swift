@@ -214,9 +214,17 @@ public enum RemotePairingClient {
             "record": record,
             "preview": previewJSON
         ])
-        guard let text = reply["bytes"] as? String,
-              let data = Data(base64Encoded: text),
-              data.count == preview.size,
+        let data: Data
+        if let streamId = reply["streamId"] as? String,
+           let streamed = await MainActor.run(body: { PeerTransport.shared.consumePreviewStream(streamId) }) {
+            data = streamed
+        } else if let text = reply["bytes"] as? String,
+                  let decoded = Data(base64Encoded: text) {
+            data = decoded
+        } else {
+            throw error("The downloaded 3D preview is incomplete.")
+        }
+        guard data.count == preview.size,
               data.count <= WorkspaceProtocolLimits.preview3DMaxBytes else {
             throw error("The downloaded 3D preview is incomplete.")
         }
@@ -344,12 +352,24 @@ public enum RemotePairingClient {
     }
 
     static func heartbeat() async -> Bool {
+        let result = await heartbeatWithTelemetry()
+        return result.alive
+    }
+
+    static func heartbeatWithTelemetry() async -> (alive: Bool, telemetry: [String: Any]?, rttMs: Int) {
+        let start = Date()
         if peerRecord() != nil {
             let reply = try? await peerCommand(["type": "ping"])
-            return reply?["connected"] as? Bool == true
+            let rtt = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            let alive = reply?["connected"] as? Bool == true
+            let telemetry = reply?["telemetry"] as? [String: Any]
+            return (alive, telemetry, rtt)
         }
-        guard let record = load(), let reply = try? await command(record, ["type": "ping"]) else { return false }
-        return reply["connected"] as? Bool == true
+        guard let record = load(), let reply = try? await command(record, ["type": "ping"]) else {
+            return (false, nil, 0)
+        }
+        let rtt = max(1, Int(Date().timeIntervalSince(start) * 1000))
+        return (reply["connected"] as? Bool == true, reply["telemetry"] as? [String: Any], rtt)
     }
 
     private static func cryptKey(_ record: RemotePairingRecord, _ direction: String) throws -> SymmetricKey {

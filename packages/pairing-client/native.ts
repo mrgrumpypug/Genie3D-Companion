@@ -2,7 +2,7 @@ import { TransferControl } from './transferControl';
 import { workspaceRequest, downloadWorkspaceFile, fetchPreview3d } from './workspaceClient';
 import type { Preview3DMetadata, WorkspaceCommand } from './workspace';
 // Bundled into the existing native apps. No hosted JavaScript or separate VPN app.
-import { toBase64, requestPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64 } from './client';
+import { toBase64, requestPairing, remoteCommand, uploadRemote, closePeerSession, fromBase64, onPushEvent } from './client';
 import { PEER_SERVICE } from './peerDiscovery';
 import type { RemoteDevice, UploadImageMetadata, UploadMode, UploadOptions } from './client';
 import type { KnownDirectComputer } from './directProtocol';
@@ -16,6 +16,9 @@ const committingUploads = new Map<string, number>();
 const uploads = new Map<string, { control: TransferControl; committing: boolean }>();
 let active: RemoteDevice | null = null;
 let remembered: KnownDirectComputer | undefined;
+onPushEvent((deviceId, topic, data) => {
+  emit({ type: 'push', deviceId, topic, data });
+});
 function emit(value: unknown): void {
   host.webkit?.messageHandlers?.geniePeer?.postMessage(value);
   host.GenieNative?.result(JSON.stringify(value));
@@ -87,7 +90,19 @@ async function execute(input: string | {
     return { applied: true };
   }
   if (request.action === 'download' && request.download) return { bytes: toBase64(await downloadWorkspaceFile(active!, request.download)), name: request.download.name };
-  if (request.action === 'preview3d' && request.preview) return { bytes: toBase64((await fetchPreview3d(active!, request.preview)).bytes), sha256: request.preview.sha256 };
+  if (request.action === 'preview3d' && request.preview) {
+    const res = await fetchPreview3d(active!, request.preview);
+    if (res.bytes.byteLength > 600_000 && host.webkit?.messageHandlers?.geniePeer) {
+      const streamId = crypto.randomUUID();
+      const step = 131_072;
+      for (let off = 0; off < res.bytes.byteLength; off += step) {
+        const slice = res.bytes.subarray(off, Math.min(res.bytes.byteLength, off + step));
+        emit({ type: 'preview_chunk', streamId, offset: off, total: res.bytes.byteLength, bytes: toBase64(slice) });
+      }
+      return { streamId, total: res.bytes.byteLength, sha256: request.preview.sha256 };
+    }
+    return { bytes: toBase64(res.bytes), sha256: request.preview.sha256 };
+  }
   if (request.action === 'workspace') return workspaceRequest(active!, (request.command || { type: 'workspace_get' }) as unknown as WorkspaceCommand);
   if (request.action === 'command') return remoteCommand(active!, request.command || {});
   if (request.action === 'upload') {

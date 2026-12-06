@@ -163,12 +163,12 @@ export async function fetchPreview3d(
       const length = Math.min(chunkSize, preview.size - offset);
       const reply = await clientApi.remoteCommand(
         device,
-        { type: 'workspace_preview_3d', id: preview.id, sha256: preview.sha256, offset, length },
+        { type: 'workspace_preview_3d', id: preview.id, sha256: preview.sha256, format: preview.format, offset, length },
         false,
         options.signal,
       );
       const part = reply?.asset;
-      if (!part || part.offset !== offset || part.total !== preview.size || part.mime !== 'model/gltf-binary' || typeof part.bytes !== 'string') {
+      if (!part || part.offset !== offset || part.total !== preview.size || !['model/gltf-binary', 'application/x-genie-octa-atlas'].includes(part.mime) || typeof part.bytes !== 'string') {
         throw new Error('Invalid 3D preview chunk.');
       }
       if (part.sha256 !== undefined && part.sha256 !== preview.sha256) {
@@ -191,12 +191,12 @@ export async function fetchPreview3d(
         const length = Math.min(chunkSize, preview.size - start);
         const reply = await clientApi.remoteCommand(
           device,
-          { type: 'workspace_preview_3d', id: preview.id, sha256: preview.sha256, offset: start, length },
+          { type: 'workspace_preview_3d', id: preview.id, sha256: preview.sha256, format: preview.format, offset: start, length },
           false,
           options.signal,
         );
         const part = reply?.asset;
-        if (!part || part.offset !== start || part.total !== preview.size || part.mime !== 'model/gltf-binary' || typeof part.bytes !== 'string') {
+        if (!part || part.offset !== start || part.total !== preview.size || !['model/gltf-binary', 'application/x-genie-octa-atlas'].includes(part.mime) || typeof part.bytes !== 'string') {
           throw new Error('Invalid 3D preview chunk.');
         }
         if (part.sha256 !== undefined && part.sha256 !== preview.sha256) {

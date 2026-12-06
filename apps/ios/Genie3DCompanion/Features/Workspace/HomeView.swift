@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var networkService = NetworkService.shared
     @ObservedObject private var model = DesktopWorkspaceModel.shared
+    @ObservedObject private var telemetryStore = RemoteTelemetryStore.shared
     @Binding var selectedTab: Int
     private let onOpenSidebar: (() -> Void)?
     private let onOpenPairing: () -> Void
@@ -149,7 +150,7 @@ import UniformTypeIdentifiers
                                                 .foregroundStyle(GenieTokens.Colors.textSecondary)
                                         }
 
-                                        if model.pending {
+                                        if model.pending && !showCascadeSheet {
                                             HStack(spacing: 6) {
                                                 ProgressView()
                                                     .controlSize(.mini)
@@ -186,7 +187,17 @@ import UniformTypeIdentifiers
                             .padding(.top, 8)
                             .padding(.bottom, 20)
                             .frame(minHeight: scrollProxy.size.height)
+                            .background(
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        if composerFocused {
+                                            dismissKeyboard()
+                                        }
+                                    }
+                            )
                         }
+                        .scrollDismissesKeyboard(.interactively)
                     }
                 }
             }
@@ -203,7 +214,21 @@ import UniformTypeIdentifiers
             }
             #endif
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $showCascadeSheet) {
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        dismissKeyboard()
+                    }
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("keyboard-done-button")
+                }
+            }
+            .sheet(isPresented: $showCascadeSheet, onDismiss: {
+                DispatchQueue.main.async {
+                    dismissKeyboard()
+                }
+            }) {
                 if let workspace = displayedWorkspace {
                     ModelCascadeSheet(
                         workspace: workspace,
@@ -213,11 +238,30 @@ import UniformTypeIdentifiers
                         },
                         onDismiss: { showCascadeSheet = false }
                     )
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents(workspace.stage == "Input" ? [.height(280), .medium] : [.medium, .large])
+                    .presentationDragIndicator(.visible)
                 }
             }
-            .sheet(isPresented: $showDesktopMediaSheet) {
+            .sheet(isPresented: $showDesktopMediaSheet, onDismiss: {
+                DispatchQueue.main.async {
+                    dismissKeyboard()
+                }
+            }) {
                 desktopMediaPickerSheet
+            }
+            .onChange(of: showPhotoPicker) { _, presented in
+                if !presented {
+                    DispatchQueue.main.async {
+                        dismissKeyboard()
+                    }
+                }
+            }
+            .onChange(of: showFileImporter) { _, presented in
+                if !presented {
+                    DispatchQueue.main.async {
+                        dismissKeyboard()
+                    }
+                }
             }
             .photosPicker(
                 isPresented: $showPhotoPicker,
@@ -325,10 +369,18 @@ import UniformTypeIdentifiers
             .shadow(color: GenieTokens.Colors.blueLight.opacity(0.28), radius: 10, x: 0, y: 0)
             .padding(.bottom, 6)
             .accessibilityAddTraits(.isHeader)
+            .onTapGesture {
+                if composerFocused {
+                    dismissKeyboard()
+                }
+            }
     }
 
     private var disconnectedToast: some View {
-        Button(action: onOpenPairing) {
+        Button(action: {
+            dismissKeyboard()
+            onOpenPairing()
+        }) {
             HStack(spacing: 10) {
                 Circle()
                     .fill(GenieTokens.Colors.statusConnecting)
@@ -388,7 +440,10 @@ import UniformTypeIdentifiers
         GenieGlassGroup(spacing: 10) {
             HStack(spacing: 12) {
                 if let onOpenSidebar, horizontalSizeClass != .regular {
-                    Button(action: onOpenSidebar) {
+                    Button(action: {
+                        dismissKeyboard()
+                        onOpenSidebar()
+                    }) {
                         VStack(alignment: .leading, spacing: 5) {
                             Capsule()
                                 .fill(GenieTokens.Colors.textPrimary)
@@ -415,7 +470,10 @@ import UniformTypeIdentifiers
                     Spacer(minLength: 8)
                 }
 
-                Button(action: onOpenPairing) {
+                Button(action: {
+                    dismissKeyboard()
+                    onOpenPairing()
+                }) {
                     if networkService.currentDesktop == nil {
                         HStack(spacing: 6) {
                             Image(systemName: "link")
@@ -479,7 +537,7 @@ import UniformTypeIdentifiers
                 .foregroundStyle(GenieTokens.Colors.textPrimary)
                 .tint(GenieTokens.Colors.blueLight)
                 .lineLimit(2...6)
-                .disabled(workspace != nil && !canEdit)
+                .disabled(workspace?.busy == true || (workspace != nil && !isFixtureActive && !networkService.connectionState.isConnected))
                 .accessibilityIdentifier("composer-prompt-field")
                 .onChange(of: prompt) { _, text in
                     guard let workspace else { return }
@@ -516,23 +574,33 @@ import UniformTypeIdentifiers
                 HStack(spacing: 8) {
                     Menu {
                         Button {
+                            dismissKeyboard()
                             selectedTab = 1
                         } label: {
                             Label("Take Photo", systemImage: "camera")
                         }
                         Button {
-                            showPhotoPicker = true
+                            dismissKeyboard()
+                            DispatchQueue.main.async {
+                                showPhotoPicker = true
+                            }
                         } label: {
                             Label("Photo Library", systemImage: "photo.on.rectangle")
                         }
                         Button {
-                            showFileImporter = true
+                            dismissKeyboard()
+                            DispatchQueue.main.async {
+                                showFileImporter = true
+                            }
                         } label: {
                             Label("Choose File", systemImage: "doc")
                         }
                         if networkService.connectionState.isConnected {
                             Button {
-                                showDesktopMediaSheet = true
+                                dismissKeyboard()
+                                DispatchQueue.main.async {
+                                    showDesktopMediaSheet = true
+                                }
                             } label: {
                                 Label("Desktop Media", systemImage: "folder.badge.plus")
                             }
@@ -549,8 +617,11 @@ import UniformTypeIdentifiers
                     .accessibilityIdentifier("add-input-button")
 
                     Button {
+                        dismissKeyboard()
                         if displayedWorkspace != nil {
-                            showCascadeSheet = true
+                            DispatchQueue.main.async {
+                                showCascadeSheet = true
+                            }
                         } else {
                             onOpenPairing()
                         }
@@ -562,8 +633,32 @@ import UniformTypeIdentifiers
                     }
                     .genieGlassButton(prominent: false, circular: true)
                     .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
-                    .accessibilityLabel("Model & generation settings")
+                    .accessibilityLabel("Model & mode options")
                     .accessibilityIdentifier("model-cascade-button")
+
+                    if let workspace, let tool = activeTool(in: workspace) {
+                        HStack(spacing: 6) {
+                            Text(tool.label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(GenieTokens.Colors.blueSoft)
+                                .lineLimit(1)
+                            Button {
+                                dismissKeyboard()
+                                send(["type": "workspace_edit", "field": tool.fieldId, "value": false])
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(GenieTokens.Colors.blueSoft)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canEdit)
+                            .accessibilityLabel("Clear \(tool.label) mode")
+                            .accessibilityIdentifier("active-tool-clear-button")
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .genieGlassSurface(in: Capsule(), tint: GenieTokens.Colors.bluePrimary.opacity(0.16), interactive: true)
+                    }
 
                     Spacer(minLength: 4)
 
@@ -584,7 +679,10 @@ import UniformTypeIdentifiers
                         .accessibilityLabel(primary.label)
                         .accessibilityIdentifier("composer-send-button")
                     } else {
-                        Button(action: onOpenPairing) {
+                        Button(action: {
+                    dismissKeyboard()
+                    onOpenPairing()
+                }) {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(.white)
@@ -622,7 +720,20 @@ import UniformTypeIdentifiers
                 Text(workspace.stage == "Result" ? "Result" : workspace.stage)
                     .font(.headline)
                     .foregroundStyle(GenieTokens.Colors.textPrimary)
+                if workspace.sessionMode == "headless" || telemetryStore.latest?.sessionMode == "headless" {
+                    Text("Headless")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(GenieTokens.Colors.blueLight)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(GenieTokens.Colors.bluePrimary.opacity(0.18), in: Capsule())
+                }
                 Spacer()
+                if let rtt = telemetryStore.rttMs {
+                    Text("\(rtt) ms")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(GenieTokens.Colors.textMuted)
+                }
                 Text("\(workspace.inputs.filter { $0.role != "received" && $0.selected }.count) selected")
                     .font(.caption)
                     .foregroundStyle(GenieTokens.Colors.textMuted)
@@ -724,6 +835,7 @@ import UniformTypeIdentifiers
                 .font(.subheadline)
             }
             Button {
+                dismissKeyboard()
                 showCascadeSheet = true
             } label: {
                 HStack {
@@ -740,25 +852,53 @@ import UniformTypeIdentifiers
     }
 
     private func jobCard(_ job: WorkspaceJob) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Generation", systemImage: "cube")
-                .font(.headline)
-                .foregroundStyle(GenieTokens.Colors.textPrimary)
-            Text(job.stage ?? job.state)
+        let liveJob = telemetryStore.latest?.job
+        let stageText = liveJob?.stage ?? job.stage ?? job.state
+        let progressVal = liveJob?.progress ?? job.progress
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Generation", systemImage: "cube")
+                    .font(.headline)
+                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                Spacer()
+                if let eta = liveJob?.etaSec, eta > 0 {
+                    Text("~\(eta)s")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(GenieTokens.Colors.textMuted)
+                }
+            }
+            Text(stageText)
                 .foregroundStyle(GenieTokens.Colors.textSecondary)
+            if let host = telemetryStore.latest?.host, let gpuPct = host.gpuPct {
+                HStack(spacing: 10) {
+                    Text("GPU \(Int(gpuPct))%")
+                    if let vramU = host.vramUsedMb, let vramT = host.vramTotalMb, vramT > 0 {
+                        Text("VRAM \(String(format: "%.1f", Double(vramU) / 1024))/\(String(format: "%.0f", Double(vramT) / 1024)) GB")
+                    }
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(GenieTokens.Colors.textMuted)
+            }
             Text("Job \(job.id)")
                 .font(.caption)
                 .foregroundStyle(GenieTokens.Colors.textMuted)
-            if let error = job.error {
+            if let error = liveJob?.error ?? job.error {
                 Text(error)
                     .foregroundStyle(GenieTokens.Colors.statusError)
             }
-            if let progress = job.progress {
+            if let progress = progressVal {
                 ProgressView(value: progress)
                     .tint(GenieTokens.Colors.bluePrimary)
-                Text("\(Int(progress * 100))%")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(GenieTokens.Colors.blueSoft)
+                HStack {
+                    Text("\(Int(progress * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(GenieTokens.Colors.blueSoft)
+                    if let step = liveJob?.step, let total = liveJob?.totalSteps {
+                        Text("Step \(step)/\(total)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(GenieTokens.Colors.textMuted)
+                    }
+                }
             }
         }
         .padding(16)
@@ -1051,6 +1191,31 @@ import UniformTypeIdentifiers
         .frame(width: 126, alignment: .leading)
     }
 
+    private func dismissKeyboard() {
+        composerFocused = false
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+
+    private func activeTool(in workspace: WorkspaceDocument) -> (fieldId: String, label: String)? {
+        let defs: [(id: String, shortLabel: String)] = [
+            ("batch_mode", "Batch"),
+            ("photogrammetry_mode", "Photogrammetry"),
+            ("cookie_cutter_mode", "Cookie Cutter")
+        ]
+        for def in defs {
+            if let field = workspace.fields.first(where: { $0.id == def.id }),
+               case .bool(true) = field.value {
+                return (def.id, def.shortLabel)
+            }
+        }
+        return nil
+    }
+
     private func send(_ command: [String: Any]) {
         Task { await model.send(command) }
     }
@@ -1094,7 +1259,33 @@ import UniformTypeIdentifiers
                 ["id": "one", "name": "Example 1.png", "selected": true, "role": "staged", "order": 0, "previewData": dataURL],
                 ["id": "two", "name": "Example 2.png", "selected": false, "role": "staged", "order": 1, "previewData": dataURL]
             ],
-            "fields": [["id": "model", "label": "Model", "value": "Hunyuan3D 2.1", "readOnly": true]],
+            "fields": [
+                [
+                    "id": "model",
+                    "label": "Model",
+                    "value": "flux2-klein-4b",
+                    "options": [
+                        ["id": "flux2-klein-4b", "label": "FLUX.2 klein 4B"],
+                        ["id": "flux2-klein-9b", "label": "FLUX.2 klein 9B (Q4)"]
+                    ],
+                    "readOnly": false
+                ],
+                ["id": "batch_mode", "label": "Batch processing", "value": false],
+                ["id": "photogrammetry_mode", "label": "Advanced photogrammetry", "value": false],
+                ["id": "cookie_cutter_mode", "label": "Cookie cutter", "value": false],
+                [
+                    "id": "view_mode",
+                    "label": "View",
+                    "value": "auto",
+                    "options": [
+                        ["id": "auto", "label": "Auto (3/4)"],
+                        ["id": "three_quarter", "label": "Front 3/4"],
+                        ["id": "front", "label": "Front"],
+                        ["id": "side", "label": "Side Profile"],
+                        ["id": "rear_three_quarter", "label": "Rear 3/4"]
+                    ]
+                ]
+            ],
             "actions": [["id": "continue", "label": "Continue", "enabled": false, "reason": "Fixture only"]],
             "notice": "",
             "busy": false
@@ -1112,7 +1303,33 @@ import UniformTypeIdentifiers
             "stage": "Result",
             "prompt": "Stylized alpine lantern",
             "inputs": [],
-            "fields": [["id": "model", "label": "Model", "value": "Hunyuan3D 2.1", "readOnly": true]],
+            "fields": [
+                [
+                    "id": "model",
+                    "label": "Model",
+                    "value": "flux2-klein-4b",
+                    "options": [
+                        ["id": "flux2-klein-4b", "label": "FLUX.2 klein 4B"],
+                        ["id": "flux2-klein-9b", "label": "FLUX.2 klein 9B (Q4)"]
+                    ],
+                    "readOnly": false
+                ],
+                ["id": "batch_mode", "label": "Batch processing", "value": false],
+                ["id": "photogrammetry_mode", "label": "Advanced photogrammetry", "value": false],
+                ["id": "cookie_cutter_mode", "label": "Cookie cutter", "value": false],
+                [
+                    "id": "view_mode",
+                    "label": "View",
+                    "value": "auto",
+                    "options": [
+                        ["id": "auto", "label": "Auto (3/4)"],
+                        ["id": "three_quarter", "label": "Front 3/4"],
+                        ["id": "front", "label": "Front"],
+                        ["id": "side", "label": "Side Profile"],
+                        ["id": "rear_three_quarter", "label": "Rear 3/4"]
+                    ]
+                ]
+            ],
             "actions": [["id": "preview_edit", "label": "Edit Preview", "enabled": true]],
             "notice": "",
             "busy": false,

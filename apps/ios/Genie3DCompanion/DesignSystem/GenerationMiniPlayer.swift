@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor public struct GenerationMiniPlayer: View {
     @ObservedObject private var workspaceModel = DesktopWorkspaceModel.shared
     @ObservedObject private var networkService = NetworkService.shared
+    @ObservedObject private var telemetryStore = RemoteTelemetryStore.shared
     @Binding var selectedTab: Int
     @State private var expanded = false
 
@@ -32,6 +33,9 @@ import SwiftUI
     }
 
     private var primaryProgress: Double {
+        if let telProg = telemetryStore.latest?.job?.progress {
+            return min(1, max(0, telProg))
+        }
         if let jobProgress = activeJob?.progress {
             return min(1, max(0, jobProgress))
         }
@@ -45,6 +49,9 @@ import SwiftUI
     }
 
     private var summaryTitle: String {
+        if let liveJob = telemetryStore.latest?.job, liveJob.state == "running" {
+            return liveJob.stage
+        }
         if let job = activeJob {
             return job.stage ?? job.state.capitalized
         }

@@ -1,4 +1,5 @@
 import { ApiService } from '../services/api';
+import { onPushEvent } from '../../../../packages/pairing-client/client';
 import type { PairedDeviceRecord } from '../types';
 import {
   DEFAULT_PREVIEW_EDIT_STATE,
@@ -14,6 +15,7 @@ import type {
   WorkspaceSnapshot,
 } from '../../../../packages/pairing-client/workspace';
 import type { Preview3DViewer } from '../components/Preview3DViewer';
+import type { OctahedralImpostorViewer } from '../components/OctahedralImpostorViewer';
 import { preview3dCache } from './preview3dCache';
 import { renderPromptComposer } from '../ui/promptComposer';
 import { BottomSheetCascade, VIEW_OPTIONS } from '../ui/bottomSheetCascade';
@@ -70,6 +72,8 @@ export class DesktopWorkspace {
   private previewHost: HTMLElement;
   private viewerPromise: Promise<Preview3DViewer> | null = null;
   private viewer: Preview3DViewer | null = null;
+  private impostorPromise: Promise<OctahedralImpostorViewer> | null = null;
+  private impostorViewer: OctahedralImpostorViewer | null = null;
   private loadedPreviewSha = '';
   private loadingPreviewSha = '';
   private previewSourceStatus = '';
@@ -105,6 +109,14 @@ export class DesktopWorkspace {
       '<div class="workspace-heading"><h2>Workspace</h2></div><p class="workspace-empty-copy">Connect to review the current desktop project, inputs and settings.</p>';
 
     window.setInterval(() => void this.refresh(), 2500);
+    onPushEvent((devId, topic, data) => {
+      if (this.device()?.deviceId !== devId) return;
+      if (topic === 'workspace_delta' && data?.workspaceRev && data.workspaceRev !== this.snapshot?.revision) {
+        void this.refresh();
+      } else if (topic === 'telemetry' && data?.workspaceRev && data.workspaceRev !== this.snapshot?.revision) {
+        void this.refresh();
+      }
+    });
 
     this.element.addEventListener('click', event => {
       const target = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
@@ -176,6 +188,7 @@ export class DesktopWorkspace {
         return;
       }
       if (target.dataset.previewResetCam === 'true') {
+        this.impostorViewer?.resetCamera();
         this.viewer?.resetCamera();
       }
     });
@@ -465,17 +478,30 @@ export class DesktopWorkspace {
     return this.viewerPromise;
   }
 
+  private async ensureImpostorViewer(): Promise<OctahedralImpostorViewer> {
+    if (this.impostorViewer) return this.impostorViewer;
+    if (!this.impostorPromise) {
+      this.impostorPromise = import('../components/OctahedralImpostorViewer').then(({ OctahedralImpostorViewer }) => {
+        const instance = new OctahedralImpostorViewer();
+        this.impostorViewer = instance;
+        return instance;
+      });
+    }
+    return this.impostorPromise;
+  }
+
   private async syncPreview3D(preview: Preview3DMetadata): Promise<void> {
     const device = this.device();
     if (!device) return;
 
     try {
       this.optimisticEditState = sanitizePreviewEditState(preview.editState);
-      const viewer = await this.ensureViewer();
-      viewer.mount(this.previewHost);
+      const useImpostor = preview.format === 'octa_atlas_v1';
+      const activeViewer = useImpostor ? await this.ensureImpostorViewer() : await this.ensureViewer();
+      activeViewer.mount(this.previewHost);
 
-      if (this.loadedPreviewSha === preview.sha256 && viewer.getLoadedSha256() === preview.sha256) {
-        viewer.applyEditState(this.optimisticEditState);
+      if (this.loadedPreviewSha === preview.sha256 && activeViewer.getLoadedSha256() === preview.sha256) {
+        activeViewer.applyEditState(this.optimisticEditState);
         this.updatePreviewBadgeDom(preview);
         return;
       }
@@ -484,7 +510,7 @@ export class DesktopWorkspace {
       this.loadingPreviewSha = preview.sha256;
       this.previewLoadError = '';
       this.previewFetchProgress = 0;
-      this.previewSourceStatus = 'Loading compressed 3D preview…';
+      this.previewSourceStatus = useImpostor ? 'Loading light-field preview…' : 'Loading compressed 3D preview…';
       this.updatePreviewBadgeDom(preview);
 
       const result = await ApiService.fetchPreview3d(device, preview, {
@@ -499,8 +525,12 @@ export class DesktopWorkspace {
       this.previewFromCache = result.fromCache;
       this.previewSourceStatus = result.fromCache
         ? `Cached · 0 B`
-        : `Downloaded · ${(result.bytes.byteLength / 1048576).toFixed(2)} MiB`;
-      await viewer.loadGlb(result.bytes, preview.sha256, this.optimisticEditState);
+        : `Downloaded · ${(result.bytes.byteLength / 1024).toFixed(0)} KiB`;
+      if (useImpostor) {
+        await (activeViewer as OctahedralImpostorViewer).loadGoct(result.bytes, preview.sha256, this.optimisticEditState);
+      } else {
+        await (activeViewer as Preview3DViewer).loadGlb(result.bytes, preview.sha256, this.optimisticEditState);
+      }
       this.loadedPreviewSha = preview.sha256;
       this.updatePreviewBadgeDom(preview);
     } catch (error) {

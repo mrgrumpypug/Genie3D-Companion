@@ -41,6 +41,8 @@ targets:
         product: GLTFKit2
       - sdk: ARKit.framework
       - sdk: SceneKit.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
       - sdk: AVFoundation.framework
       - sdk: CryptoKit.framework
       - sdk: Network.framework

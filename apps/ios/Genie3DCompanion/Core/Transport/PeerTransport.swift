@@ -8,8 +8,10 @@ import WebKit
     private var ready = false
     private var startupError: String?
     private var httpsTasks: [String: Task<Void, Never>] = [:]
+    private var previewStreams: [String: Data] = [:]
     var onUpload: ((String, String, Double) -> Void)?
     var onNumber: ((String) -> Void)?
+    var onPush: ((String, [String: Any]) -> Void)?
 
     private override init() {
         super.init()
@@ -34,6 +36,19 @@ import WebKit
         }
         if value["type"] as? String == "ready" { ready = true }
         if value["type"] as? String == "sas", let number = value["number"] as? String { onNumber?(number) }
+        if value["type"] as? String == "push", let topic = value["topic"] as? String, let data = value["data"] as? [String: Any] {
+            onPush?(topic, data)
+            return
+        }
+        if value["type"] as? String == "preview_chunk",
+           let streamId = value["streamId"] as? String,
+           let b64 = value["bytes"] as? String,
+           let chunk = Data(base64Encoded: b64) {
+            var buf = previewStreams[streamId] ?? Data()
+            buf.append(chunk)
+            previewStreams[streamId] = buf
+            return
+        }
         if value["type"] as? String == "https_cancel", let id = value["id"] as? String {
             httpsTasks.removeValue(forKey: id)?.cancel()
         }
@@ -68,6 +83,10 @@ import WebKit
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
         decisionHandler(navigationAction.request.url?.isFileURL == true ? .allow : .cancel)
+    }
+
+    func consumePreviewStream(_ streamId: String) -> Data? {
+        previewStreams.removeValue(forKey: streamId)
     }
 
     func execute(_ request: [String: Any]) async throws -> [String: Any] {

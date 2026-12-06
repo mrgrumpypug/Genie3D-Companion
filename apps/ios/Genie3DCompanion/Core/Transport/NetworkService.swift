@@ -42,6 +42,11 @@ public final class NetworkService: ObservableObject {
         setupPathMonitor()
         setupLifecycleObservers()
         loadSavedDesktop()
+        Task { @MainActor in
+            PeerTransport.shared.onPush = { topic, data in
+                RemoteTelemetryStore.shared.ingestPush(topic: topic, payload: data)
+            }
+        }
     }
 
     deinit {
@@ -236,13 +241,16 @@ public final class NetworkService: ObservableObject {
                 guard !self.heartbeatChecking else { return }
                 self.heartbeatChecking = true
                 Task {
-                    let alive = await RemotePairingClient.heartbeat()
+                    let result = await RemotePairingClient.heartbeatWithTelemetry()
                     await MainActor.run {
+                        if let tel = result.telemetry {
+                            RemoteTelemetryStore.shared.ingestRawDictionary(tel, rttMs: result.rttMs)
+                        }
                         self.heartbeatChecking = false
                         let completions = self.heartbeatCompletions
                         self.heartbeatCompletions.removeAll()
                         for callback in completions {
-                            callback(alive)
+                            callback(result.alive)
                         }
                     }
                 }
@@ -258,8 +266,15 @@ public final class NetworkService: ObservableObject {
             request.httpMethod = "GET"
             request.setValue("Bearer \(desktop.token)", forHTTPHeaderField: "Authorization")
 
-            self.urlSession.dataTask(with: request) { _, response, _ in
+            self.urlSession.dataTask(with: request) { data, response, _ in
                 if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 {
+                    if let data,
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let tel = obj["telemetry"] as? [String: Any] {
+                        Task { @MainActor in
+                            RemoteTelemetryStore.shared.ingestRawDictionary(tel)
+                        }
+                    }
                     completion(true)
                 } else {
                     completion(false)

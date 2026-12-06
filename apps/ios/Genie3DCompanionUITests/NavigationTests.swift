@@ -123,7 +123,7 @@ final class NavigationTests: XCTestCase {
         add(attachment)
     }
 
-    @MainActor func testModelCascadeSheetDrillDown() {
+    @MainActor func testCompactComposerOptionsSheet() {
         let app = XCUIApplication()
         app.launchArguments.append("-workspace-ui-fixture")
         app.launch()
@@ -132,20 +132,71 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(cascadeButton.waitForExistence(timeout: 20))
         cascadeButton.tap()
 
-        XCTAssertTrue(app.navigationBars["Model"].waitForExistence(timeout: 10))
-        let instructionsRow = app.buttons["Instructions"]
-        XCTAssertTrue(instructionsRow.waitForExistence(timeout: 5))
-        instructionsRow.tap()
+        XCTAssertTrue(app.navigationBars["Options"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Done"].exists)
 
-        XCTAssertTrue(app.navigationBars["Instructions"].waitForExistence(timeout: 5))
-        let viewRow = app.buttons["View"]
-        XCTAssertTrue(viewRow.waitForExistence(timeout: 5))
-        viewRow.tap()
+        let modelPickerExists = app.buttons["composer-model-picker"].waitForExistence(timeout: 5)
+            || app.popUpButtons["composer-model-picker"].exists
+        XCTAssertTrue(modelPickerExists, "Missing compact Model dropdown picker")
 
-        XCTAssertTrue(app.navigationBars["View"].waitForExistence(timeout: 5))
-        for label in ["Auto (3/4)", "Front 3/4", "Front", "Side Profile", "Rear 3/4"] {
-            XCTAssertTrue(app.buttons[label].exists, "Missing view preset: \(label)")
+        let modePickerExists = app.buttons["composer-mode-picker"].exists
+            || app.popUpButtons["composer-mode-picker"].exists
+        XCTAssertTrue(modePickerExists, "Missing compact Mode dropdown picker")
+
+        let viewPickerExists = app.buttons["composer-view-picker"].exists
+            || app.popUpButtons["composer-view-picker"].exists
+        XCTAssertTrue(viewPickerExists, "Missing compact View dropdown picker")
+
+        XCTAssertFalse(app.staticTexts["Drill-Down"].exists, "Unnecessary Drill-Down heading must be removed")
+        XCTAssertFalse(app.buttons["Instructions"].exists, "Instructions drill-down must be removed")
+        XCTAssertFalse(app.staticTexts["Generation Parameters"].exists, "3D Generation Parameters must not appear on Input stage")
+        XCTAssertFalse(app.staticTexts["Hunyuan 2.1"].exists, "Hardcoded Hunyuan 2.1 must not appear")
+
+        let optionsShot = XCTAttachment(screenshot: app.screenshot())
+        optionsShot.name = "Composer-Options-Sheet-\(UIDevice.current.systemVersion)"
+        optionsShot.lifetime = .keepAlways
+        add(optionsShot)
+
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.navigationBars["Options"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor func testComposerKeyboardDismissesAndStaysHiddenAfterSheet() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-workspace-ui-fixture")
+        app.launch()
+
+        let promptField = app.textViews["composer-prompt-field"].exists
+            ? app.textViews["composer-prompt-field"]
+            : app.textFields["composer-prompt-field"]
+        XCTAssertTrue(promptField.waitForExistence(timeout: 20))
+        promptField.tap()
+
+        if app.keyboards.firstMatch.waitForExistence(timeout: 3) {
+            let doneBtn = app.buttons["keyboard-done-button"]
+            if doneBtn.waitForExistence(timeout: 3) {
+                doneBtn.tap()
+                XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "Keyboard should dismiss on Done")
+            }
+            promptField.tap()
         }
+
+        let cascadeButton = app.buttons["model-cascade-button"]
+        XCTAssertTrue(cascadeButton.waitForExistence(timeout: 5))
+        cascadeButton.tap()
+
+        XCTAssertTrue(app.navigationBars["Options"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.navigationBars["Options"].waitForExistence(timeout: 3))
+
+        // Keyboard must not pop back up after dismissing Options sheet
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "Keyboard must stay hidden after closing Options sheet")
+
+        let dismissedShot = XCTAttachment(screenshot: app.screenshot())
+        dismissedShot.name = "Composer-Keyboard-Dismissed-\(UIDevice.current.systemVersion)"
+        dismissedShot.lifetime = .keepAlways
+        add(dismissedShot)
     }
 
     @MainActor func testResultStageAndPreview3DControls() {

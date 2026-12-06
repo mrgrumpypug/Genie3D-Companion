@@ -85,6 +85,12 @@ public struct PreviewEditState: Codable, Equatable, Sendable {
     }
 }
 
+public struct Preview3DFallbackRef: Codable, Equatable, Sendable {
+    public let sha256: String
+    public let size: Int
+    public let triangles: Int
+}
+
 public struct Preview3DMetadata: Codable, Equatable, Sendable {
     public let id: String
     public let revision: Int
@@ -92,6 +98,10 @@ public struct Preview3DMetadata: Codable, Equatable, Sendable {
     public let size: Int
     public let triangles: Int
     public let format: String
+    public let gridSize: Int?
+    public let cellPx: Int?
+    public let hasNormals: Bool?
+    public let fallbackGlb: Preview3DFallbackRef?
     public let maxEdgePx: Int?
     public let editState: PreviewEditState
 
@@ -102,6 +112,10 @@ public struct Preview3DMetadata: Codable, Equatable, Sendable {
         size: Int,
         triangles: Int,
         format: String = "glb",
+        gridSize: Int? = nil,
+        cellPx: Int? = nil,
+        hasNormals: Bool? = nil,
+        fallbackGlb: Preview3DFallbackRef? = nil,
         maxEdgePx: Int? = nil,
         editState: PreviewEditState = .defaultState
     ) {
@@ -111,6 +125,10 @@ public struct Preview3DMetadata: Codable, Equatable, Sendable {
         self.size = size
         self.triangles = triangles
         self.format = format
+        self.gridSize = gridSize
+        self.cellPx = cellPx
+        self.hasNormals = hasNormals
+        self.fallbackGlb = fallbackGlb
         self.maxEdgePx = maxEdgePx
         self.editState = editState
     }
@@ -122,10 +140,59 @@ public struct Preview3DMetadata: Codable, Equatable, Sendable {
             && sha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil
             && (1...WorkspaceProtocolLimits.preview3DMaxBytes).contains(size)
             && triangles >= 0
-            && format == "glb"
+            && (format == "glb" || format == "octa_atlas_v1")
+            && (gridSize == nil || (4...32).contains(gridSize ?? 0))
+            && (cellPx == nil || (32...1024).contains(cellPx ?? 0))
             && (maxEdgePx == nil || (maxEdgePx ?? 0) > 0)
             && editState.isValid
     }
+}
+
+public struct HostHardwareTelemetry: Codable, Equatable, Sendable {
+    public let headless: Bool
+    public let cpuPct: Double
+    public let ramUsedMb: Int
+    public let ramTotalMb: Int
+    public let gpuPct: Double?
+    public let vramUsedMb: Int?
+    public let vramTotalMb: Int?
+    public let gpuName: String?
+}
+
+public struct TelemetryJobSnapshot: Codable, Equatable, Sendable {
+    public let id: String
+    public let state: String
+    public let stage: String
+    public let progress: Double
+    public let step: Int?
+    public let totalSteps: Int?
+    public let etaSec: Int?
+    public let error: String?
+}
+
+public struct TelemetryQueueSnapshot: Codable, Equatable, Sendable {
+    public let pending: Int
+    public let running: Int
+}
+
+public struct TelemetryPreviewReady: Codable, Equatable, Sendable {
+    public let id: String
+    public let sha256: String
+    public let format: String
+    public let size: Int
+    public let revision: Int
+    public let gridSize: Int?
+    public let hasNormals: Bool?
+}
+
+public struct RemoteTelemetrySnapshot: Codable, Equatable, Sendable {
+    public let ts: Int64
+    public let workspaceRev: String
+    public let sessionMode: String
+    public let host: HostHardwareTelemetry
+    public let job: TelemetryJobSnapshot?
+    public let queue: TelemetryQueueSnapshot
+    public let previewReady: TelemetryPreviewReady?
 }
 
 public enum PreviewEditPayload: Equatable, Sendable {
@@ -345,6 +412,8 @@ public struct WorkspaceDocument: Codable, Identifiable, Equatable {
     public let download: WorkspaceDownload?
     public let job: WorkspaceJob?
     public let preview3d: Preview3DMetadata?
+    public let sessionMode: String?
+    public let telemetry: RemoteTelemetrySnapshot?
 }
 
 public struct WorkspaceReply: Codable, Equatable {

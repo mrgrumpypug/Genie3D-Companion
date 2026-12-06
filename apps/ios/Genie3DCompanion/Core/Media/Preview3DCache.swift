@@ -42,9 +42,9 @@ public actor Preview3DCache {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    public func cachedURLIfValid(sha256: String, expectedSize: Int? = nil) -> URL? {
+    public func cachedURLIfValid(sha256: String, expectedSize: Int? = nil, format: String = "glb") -> URL? {
         guard Self.isValidSha256(sha256) else { return nil }
-        let fileURL = fileURL(for: sha256)
+        let fileURL = fileURL(for: sha256, format: format)
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             if manifest.entries.removeValue(forKey: sha256) != nil {
                 saveManifest()
@@ -91,7 +91,7 @@ public actor Preview3DCache {
         }
 
         try ensureDirectory()
-        let destination = fileURL(for: metadata.sha256)
+        let destination = fileURL(for: metadata.sha256, format: metadata.format)
         try data.write(to: destination, options: .atomic)
 
         manifest.entries[metadata.sha256] = ManifestEntry(
@@ -114,7 +114,7 @@ public actor Preview3DCache {
             throw cacheError("Invalid 3D preview metadata.")
         }
 
-        if let hit = cachedURLIfValid(sha256: metadata.sha256, expectedSize: metadata.size) {
+        if let hit = cachedURLIfValid(sha256: metadata.sha256, expectedSize: metadata.size, format: metadata.format) {
             return (hit, true)
         }
 
@@ -143,8 +143,18 @@ public actor Preview3DCache {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func fileURL(for sha256: String) -> URL {
-        directory.appendingPathComponent("\(sha256).glb", isDirectory: false)
+    public func prefetch(
+        metadata: Preview3DMetadata,
+        fetcher: @escaping @Sendable (Preview3DMetadata) async throws -> Data
+    ) {
+        Task {
+            _ = try? await resolvePreview(metadata: metadata, fetcher: fetcher)
+        }
+    }
+
+    private func fileURL(for sha256: String, format: String = "glb") -> URL {
+        let ext = format == "octa_atlas_v1" ? "goct" : "glb"
+        return directory.appendingPathComponent("\(sha256).\(ext)", isDirectory: false)
     }
 
     private func ensureDirectory() throws {
@@ -165,7 +175,8 @@ public actor Preview3DCache {
             }
             manifest.entries.removeValue(forKey: entry.sha256)
             totalBytes -= entry.size
-            try? FileManager.default.removeItem(at: fileURL(for: entry.sha256))
+            try? FileManager.default.removeItem(at: fileURL(for: entry.sha256, format: "glb"))
+            try? FileManager.default.removeItem(at: fileURL(for: entry.sha256, format: "goct"))
         }
     }
 

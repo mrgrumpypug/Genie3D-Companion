@@ -182,6 +182,11 @@ const activeSessions = new Map<string, WebRTCSession>();
 const pooledRooms = new Map<string, PooledDiscoveryRoom>();
 const tunnelRetainCounts = new Map<string, number>();
 const directVerified = new Set<string>();
+const pushListeners = new Set<(deviceId: string, topic: string, data: any) => void>();
+export function onPushEvent(listener: (deviceId: string, topic: string, data: any) => void): () => void {
+  pushListeners.add(listener);
+  return () => { pushListeners.delete(listener); };
+}
 class RemoteCommandError extends Error {}
 
 let boundOnline = false;
@@ -451,7 +456,15 @@ export async function connectDataChannel(device: RemoteDevice, timeoutMs = 12000
 
       dc.onmessage = async (event) => {
         try {
-          const { id, payload } = JSON.parse(event.data);
+          const parsed = JSON.parse(event.data);
+          if (parsed?.push === true && typeof parsed.id === 'string' && typeof parsed.topic === 'string' && typeof parsed.payload === 'string') {
+            const decrypted = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, parsed.id, 'push', parsed.payload);
+            for (const listener of pushListeners) {
+              try { listener(device.deviceId, parsed.topic, decrypted); } catch {}
+            }
+            return;
+          }
+          const { id, payload } = parsed;
           const waiter = session.pending.get(id);
           if (waiter) {
             const decrypted = await decrypt(device.identity, device.desktopPublicKey, device.deviceId, id, 'response', payload);

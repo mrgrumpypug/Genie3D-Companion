@@ -28,6 +28,27 @@ import Combine
     private var cancellables: Set<AnyCancellable> = []
 
     private init() {
+        RemoteTelemetryStore.shared.onWorkspaceRevisionChanged = { [weak self] _ in
+            Task { @MainActor in
+                await self?.refresh()
+            }
+        }
+        RemoteTelemetryStore.shared.onPreviewReady = { ready in
+            let meta = Preview3DMetadata(
+                id: ready.id,
+                revision: ready.revision,
+                sha256: ready.sha256,
+                size: ready.size,
+                triangles: 0,
+                format: ready.format,
+                gridSize: ready.gridSize,
+                hasNormals: ready.hasNormals,
+                editState: .defaultState
+            )
+            Preview3DCache.shared.prefetch(metadata: meta) { m in
+                try await RemotePairingClient.fetchPreview3D(m)
+            }
+        }
         NetworkService.shared.$connectionState
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -96,6 +117,10 @@ import Combine
             let reply = try JSONDecoder().decode(WorkspaceReply.self, from: JSONSerialization.data(withJSONObject: result))
             workspace = reply.workspace
             synchronized = network.connectionState.isConnected
+            RemoteTelemetryStore.shared.markWorkspaceRevision(reply.workspace.revision)
+            if let tel = reply.workspace.telemetry {
+                RemoteTelemetryStore.shared.ingest(telemetry: tel)
+            }
             message = "Synchronized with desktop."
         } catch {
             synchronized = false
@@ -131,6 +156,10 @@ import Combine
             guard NetworkService.shared.currentDesktop?.deviceId == device else { return }
             let reply = try JSONDecoder().decode(WorkspaceReply.self, from: JSONSerialization.data(withJSONObject: result))
             workspace = reply.workspace
+            RemoteTelemetryStore.shared.markWorkspaceRevision(reply.workspace.revision)
+            if let tel = reply.workspace.telemetry {
+                RemoteTelemetryStore.shared.ingest(telemetry: tel)
+            }
             message = reply.conflict == true
                 ? (reply.message ?? "Desktop changed. Review before applying your edit again.")
                 : reply.pending == true

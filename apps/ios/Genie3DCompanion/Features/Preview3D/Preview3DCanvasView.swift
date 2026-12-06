@@ -12,6 +12,7 @@ import GLTFKit2
     @State private var loadedFromCache = false
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var preferFullMesh = false
 
     public init(
         preview: Preview3DMetadata,
@@ -25,14 +26,43 @@ import GLTFKit2
         self.onResolvedFileURL = onResolvedFileURL
     }
 
+    private var effectivePreview: Preview3DMetadata {
+        if preferFullMesh, let fb = preview.fallbackGlb {
+            return Preview3DMetadata(
+                id: preview.id,
+                revision: preview.revision,
+                sha256: fb.sha256,
+                size: fb.size,
+                triangles: fb.triangles,
+                format: "glb",
+                editState: preview.editState
+            )
+        }
+        return preview
+    }
+
+    private var useOctaImpostor: Bool {
+        !isFixtureMode && effectivePreview.format == "octa_atlas_v1"
+    }
+
     public var body: some View {
         ZStack(alignment: .topLeading) {
-            Preview3DSceneKitView(
-                fileURL: cachedFileURL,
-                previewKey: isFixtureMode ? "fixture:\(preview.sha256)" : preview.sha256,
-                editState: editState,
-                isFixtureMode: isFixtureMode
-            )
+            Group {
+                if useOctaImpostor, let fileURL = cachedFileURL {
+                    OctahedralImpostorView(
+                        fileURL: fileURL,
+                        previewKey: effectivePreview.sha256,
+                        editState: editState
+                    )
+                } else {
+                    Preview3DSceneKitView(
+                        fileURL: useOctaImpostor ? nil : cachedFileURL,
+                        previewKey: isFixtureMode ? "fixture:\(effectivePreview.sha256)" : effectivePreview.sha256,
+                        editState: editState,
+                        isFixtureMode: isFixtureMode
+                    )
+                }
+            }
             .studioBackdrop()
             .clipShape(RoundedRectangle(cornerRadius: GenieTokens.Radius.lg, style: .continuous))
             .overlay(
@@ -42,15 +72,35 @@ import GLTFKit2
             .accessibilityIdentifier("preview-3d-canvas")
 
             HStack(spacing: 8) {
-                Label("\(preview.triangles.formatted()) tris", systemImage: "cube.transparent")
+                Label(
+                    useOctaImpostor
+                        ? "Light-Field · \(preview.gridSize ?? 8)×\(preview.gridSize ?? 8)"
+                        : "\(effectivePreview.triangles.formatted()) tris",
+                    systemImage: useOctaImpostor ? "sparkles.rectangle.stack" : "cube.transparent"
+                )
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(GenieTokens.Colors.textSecondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
 
+                if preview.fallbackGlb != nil && !isFixtureMode {
+                    Button {
+                        preferFullMesh.toggle()
+                    } label: {
+                        Text(preferFullMesh ? "Light-Field" : "Full 3D")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(GenieTokens.Colors.blueLight)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .smokedGlass(cornerRadius: GenieTokens.Radius.pill)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("preview-mode-toggle")
+                }
+
                 if loadedFromCache || isFixtureMode {
-                    Text(isFixtureMode ? "Studio Preview" : "Cached GLB")
+                    Text(isFixtureMode ? "Studio Preview" : "Cached")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(GenieTokens.Colors.statusOnline)
                         .padding(.horizontal, 10)
@@ -60,7 +110,7 @@ import GLTFKit2
 
                 Spacer()
 
-                Text(ByteCountFormatter.string(fromByteCount: Int64(preview.size), countStyle: .file))
+                Text(ByteCountFormatter.string(fromByteCount: Int64(effectivePreview.size), countStyle: .file))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(GenieTokens.Colors.textMuted)
                     .padding(.horizontal, 10)
@@ -101,8 +151,13 @@ import GLTFKit2
             }
         }
         .frame(minHeight: 280, idealHeight: 340, maxHeight: 420)
-        .task(id: "\(preview.sha256)-\(isFixtureMode)") {
+        .task(id: "\(effectivePreview.sha256)-\(isFixtureMode)") {
             await loadPreview()
+        }
+        .onChange(of: editState.wireframe) { _, wireframe in
+            if wireframe && preview.fallbackGlb != nil && !preferFullMesh {
+                preferFullMesh = true
+            }
         }
     }
 
@@ -114,10 +169,11 @@ import GLTFKit2
             isLoading = false
             return
         }
+        let target = effectivePreview
         isLoading = true
         errorMessage = nil
         do {
-            let resolved = try await Preview3DCache.shared.resolvePreview(metadata: preview) { meta in
+            let resolved = try await Preview3DCache.shared.resolvePreview(metadata: target) { meta in
                 try await RemotePairingClient.fetchPreview3D(meta)
             }
             cachedFileURL = resolved.url
@@ -148,7 +204,7 @@ private struct Preview3DSceneKitView: UIViewRepresentable {
         view.allowsCameraControl = true
         view.defaultCameraController.interactionMode = .orbitTurntable
         view.defaultCameraController.inertiaEnabled = true
-        view.antialiasingMode = .multisampling4X
+        view.antialiasingMode = .none
         view.autoenablesDefaultLighting = false
 
         let scene = SCNScene()
@@ -166,12 +222,23 @@ private struct Preview3DSceneKitView: UIViewRepresentable {
                 context.coordinator.loadGLB(from: fileURL, key: previewKey, in: scene)
             }
         }
-        context.coordinator.apply(editState: editState)
+        if context.coordinator.lastAppliedEditState != editState {
+            SCNTransaction.begin()
+            SCNTransaction.disableActions = true
+            context.coordinator.apply(editState: editState)
+            SCNTransaction.commit()
+        }
+    }
+
+    static func dismantleUIView(_ uiView: SCNView, coordinator: Coordinator) {
+        coordinator.teardown()
+        uiView.scene = nil
     }
 
     final class Coordinator {
         var loadedKey: String?
         var loadedURL: URL?
+        var lastAppliedEditState: PreviewEditState?
 
         private let spinNode = SCNNode()
         private let modelContainerNode = SCNNode()
@@ -225,7 +292,7 @@ private struct Preview3DSceneKitView: UIViewRepresentable {
             keyLight.type = .directional
             keyLight.color = UIColor(hex: 0xF8FAFC)
             keyLight.intensity = 950
-            keyLight.castsShadow = true
+            keyLight.castsShadow = false
             let keyNode = SCNNode()
             keyNode.light = keyLight
             keyNode.position = SCNVector3(3, 5, 4)
@@ -290,6 +357,14 @@ private struct Preview3DSceneKitView: UIViewRepresentable {
             }
         }
 
+        func teardown() {
+            spinNode.removeAllActions()
+            clearLoadedContent()
+            loadedKey = nil
+            loadedURL = nil
+            lastAppliedEditState = nil
+        }
+
         private func clearLoadedContent() {
             materialSnapshots.removeAll()
             for child in modelContentNode.childNodes {
@@ -347,6 +422,7 @@ private struct Preview3DSceneKitView: UIViewRepresentable {
 
         func apply(editState: PreviewEditState) {
             latestEditState = editState
+            lastAppliedEditState = editState
             let toRad: (Double) -> Float = { Float($0 * .pi / 180.0) }
             modelContainerNode.eulerAngles = SCNVector3(
                 toRad(editState.pitchDeg),

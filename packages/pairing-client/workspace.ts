@@ -7,6 +7,55 @@ export const WORKSPACE_LIST_MAX_LIMIT = 40;
 
 export type PreviewLightingPreset = 'studio' | 'soft' | 'dramatic';
 export type PreviewMaterialPreset = 'original' | 'clay' | 'matte' | 'gloss';
+export type Preview3DFormat = 'octa_atlas_v1' | 'glb';
+
+export interface Preview3DFallbackRef {
+  sha256: string;
+  size: number;
+  triangles: number;
+}
+
+export interface RemoteTelemetryHost {
+  headless: boolean;
+  cpuPct: number;
+  ramUsedMb: number;
+  ramTotalMb: number;
+  gpuPct?: number | null;
+  vramUsedMb?: number | null;
+  vramTotalMb?: number | null;
+  gpuName?: string | null;
+}
+
+export interface RemoteTelemetryJob {
+  id: string;
+  state: string;
+  stage: string;
+  progress: number;
+  step?: number;
+  totalSteps?: number;
+  etaSec?: number;
+  error?: string;
+}
+
+export interface RemoteTelemetryPreviewReady {
+  id: string;
+  sha256: string;
+  format: Preview3DFormat;
+  size: number;
+  revision: number;
+  gridSize?: number;
+  hasNormals?: boolean;
+}
+
+export interface RemoteTelemetrySnapshot {
+  ts: number;
+  workspaceRev: string;
+  sessionMode: 'headless' | 'mirror_desktop';
+  host: RemoteTelemetryHost;
+  job?: RemoteTelemetryJob;
+  queue: { pending: number; running: number };
+  previewReady?: RemoteTelemetryPreviewReady;
+}
 
 export interface PreviewEditState {
   pitchDeg: number;
@@ -27,7 +76,11 @@ export interface Preview3DMetadata {
   sha256: string;
   size: number;
   triangles: number;
-  format: 'glb';
+  format: Preview3DFormat;
+  gridSize?: number;
+  cellPx?: number;
+  hasNormals?: boolean;
+  fallbackGlb?: Preview3DFallbackRef;
   maxEdgePx?: number;
   editState: PreviewEditState;
 }
@@ -55,6 +108,7 @@ export interface WorkspacePreview3DRequest {
   type: 'workspace_preview_3d';
   id: string;
   sha256: string;
+  format?: Preview3DFormat;
   offset?: number;
   length?: number;
 }
@@ -64,7 +118,7 @@ export interface WorkspacePreview3DReply {
     bytes: string;
     offset: number;
     total: number;
-    mime: 'model/gltf-binary';
+    mime: 'application/x-genie-octa-atlas' | 'model/gltf-binary';
     sha256?: string;
   };
 }
@@ -131,6 +185,8 @@ export interface WorkspaceSnapshot {
   inputs: WorkspaceInput[]; fields: WorkspaceField[]; actions: WorkspaceAction[];
   notice: string; busy: boolean; download?: WorkspaceDownload; job?: { id: string; state: string; progress?: number; stage?: string; error?: string };
   preview3d?: Preview3DMetadata;
+  sessionMode?: 'headless' | 'mirror_desktop';
+  telemetry?: RemoteTelemetrySnapshot;
 }
 export type WorkspaceView = Omit<WorkspaceSnapshot, 'protocol' | 'revision' | 'busy'>;
 export interface WorkspaceCommand {
@@ -145,6 +201,7 @@ export interface WorkspaceCommand {
   offset?: number;
   id?: string;
   sha256?: string;
+  format?: Preview3DFormat;
   length?: number;
   limit?: number;
   query?: string;
@@ -223,7 +280,10 @@ export function validatePreview3DMetadata(value: unknown): value is Preview3DMet
   if (!isValidSha256Hex(raw.sha256)) return false;
   if (typeof raw.size !== 'number' || !Number.isSafeInteger(raw.size) || raw.size <= 0 || raw.size > PREVIEW_3D_MAX_BYTES) return false;
   if (typeof raw.triangles !== 'number' || !Number.isSafeInteger(raw.triangles) || raw.triangles < 0) return false;
-  if (raw.format !== 'glb') return false;
+  if (raw.format !== 'glb' && raw.format !== 'octa_atlas_v1') return false;
+  if (raw.gridSize !== undefined && (typeof raw.gridSize !== 'number' || !Number.isSafeInteger(raw.gridSize) || raw.gridSize < 4 || raw.gridSize > 32)) return false;
+  if (raw.cellPx !== undefined && (typeof raw.cellPx !== 'number' || !Number.isSafeInteger(raw.cellPx) || raw.cellPx < 32 || raw.cellPx > 1024)) return false;
+  if (raw.hasNormals !== undefined && typeof raw.hasNormals !== 'boolean') return false;
   if (raw.maxEdgePx !== undefined && (typeof raw.maxEdgePx !== 'number' || !Number.isSafeInteger(raw.maxEdgePx) || raw.maxEdgePx <= 0)) return false;
   if (!raw.editState || typeof raw.editState !== 'object') return false;
   const es = raw.editState as Record<string, unknown>;
