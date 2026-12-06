@@ -45,8 +45,10 @@ import Combine
                 hasNormals: ready.hasNormals,
                 editState: .defaultState
             )
-            Preview3DCache.shared.prefetch(metadata: meta) { m in
-                try await RemotePairingClient.fetchPreview3D(m)
+            Task {
+                await Preview3DCache.shared.prefetch(metadata: meta) { m in
+                    try await RemotePairingClient.fetchPreview3D(m)
+                }
             }
         }
         NetworkService.shared.$connectionState
