@@ -234,4 +234,32 @@ final class NavigationTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+
+    @MainActor func testQRScannerModalOpensAndDismissesWithoutCrash() {
+        let app = XCUIApplication()
+        app.launch()
+
+        XCTAssertTrue(waitForShell(in: app))
+        let pairBtn = app.buttons["pairing-status-pill"]
+        XCTAssertTrue(pairBtn.waitForExistence(timeout: 10))
+        pairBtn.tap()
+
+        let scanBtn = app.buttons["scan-pairing-qr-button"]
+        XCTAssertTrue(scanBtn.waitForExistence(timeout: 10), "Missing Scan Pairing QR Code button")
+        scanBtn.tap()
+
+        let scannerModal = app.otherElements["qr-scanner-modal"]
+        XCTAssertTrue(scannerModal.waitForExistence(timeout: 10), "QR scanner modal did not appear")
+
+        let scannerShot = XCTAttachment(screenshot: app.screenshot())
+        scannerShot.name = "QR-Scanner-\(UIDevice.current.systemVersion)"
+        scannerShot.lifetime = .keepAlways
+        add(scannerShot)
+
+        let dismissBtn = app.buttons["qr-scanner-dismiss-button"]
+        XCTAssertTrue(dismissBtn.waitForExistence(timeout: 5), "Missing QR scanner dismiss button")
+        dismissBtn.tap()
+
+        XCTAssertTrue(scanBtn.waitForExistence(timeout: 5), "Pairing sheet did not return after dismissing scanner")
+    }
 }

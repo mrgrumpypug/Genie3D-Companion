@@ -3,6 +3,8 @@ import AVFoundation
 
 @MainActor public struct PairingSheetView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var showScanner = false
+    @State private var scannedCode: String?
 
     public init() {}
 
@@ -12,7 +14,10 @@ import AVFoundation
                 GenieTokens.Colors.bgBase.ignoresSafeArea()
 
                 Form {
-                    PairingSectionContent()
+                    PairingSectionContent(
+                        onOpenScanner: { showScanner = true },
+                        externalScannedCode: $scannedCode
+                    )
                 }
                 .scrollContentBackground(.hidden)
             }
@@ -25,6 +30,11 @@ import AVFoundation
             }
         }
         .presentationDetents([.medium, .large])
+        .fullScreenCover(isPresented: $showScanner) {
+            QRScannerModal(isPresented: $showScanner) { code in
+                scannedCode = code
+            }
+        }
     }
 }
 
@@ -32,7 +42,9 @@ import AVFoundation
     @ObservedObject private var networkService = NetworkService.shared
     @ObservedObject private var workspaceModel = DesktopWorkspaceModel.shared
 
-    @State private var showScanner = false
+    let onOpenScanner: () -> Void
+    @Binding var externalScannedCode: String?
+
     @State private var showManualPairing = false
     @State private var manualEndpoint = ""
     @State private var manualToken = ""
@@ -41,7 +53,13 @@ import AVFoundation
     @State private var pairingMessage = ""
     @State private var pairingBusy = false
 
-    public init() {}
+    public init(
+        onOpenScanner: @escaping () -> Void = {},
+        externalScannedCode: Binding<String?> = .constant(nil)
+    ) {
+        self.onOpenScanner = onOpenScanner
+        _externalScannedCode = externalScannedCode
+    }
 
     public var body: some View {
         Section {
@@ -70,7 +88,7 @@ import AVFoundation
             } else {
                 VStack(spacing: 14) {
                     Button {
-                        showScanner = true
+                        onOpenScanner()
                     } label: {
                         HStack {
                             Image(systemName: "qrcode.viewfinder")
@@ -147,10 +165,10 @@ import AVFoundation
                 .foregroundStyle(GenieTokens.Colors.textMuted)
         }
         .listRowBackground(GenieTokens.Colors.bgPanel)
-        .sheet(isPresented: $showScanner) {
-            QRScannerModal(isPresented: $showScanner) { scannedString in
-                handleScannedCode(scannedString)
-            }
+        .onChange(of: externalScannedCode) { _, newValue in
+            guard let code = newValue, !code.isEmpty else { return }
+            externalScannedCode = nil
+            handleScannedCode(code)
         }
     }
 
@@ -199,152 +217,327 @@ import AVFoundation
     }
 }
 
-struct QRScannerModal: View {
+@MainActor struct QRScannerModal: View {
+    @Environment(\.openURL) private var openURL
     @Binding var isPresented: Bool
-    let onScan: (String) -> Void
+    let onScan: @MainActor (String) -> Void
     @State private var cameraError = ""
+    @State private var permissionDenied = false
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.black.edgesIgnoringSafeArea(.all)
-                VStack(spacing: 20) {
-                    Text("Point camera at the QR code on your Genie3D desktop screen")
-                        .foregroundStyle(.white)
-                        .font(.subheadline)
-                        .multilineTextAlignment(.center)
-                        .padding()
+        ZStack {
+            Color.black.ignoresSafeArea()
 
-                    PairingCameraPreview(
-                        onScan: { value in
-                            onScan(value)
-                            isPresented = false
-                        },
-                        onError: { cameraError = $0 }
+            PairingCameraPreview(
+                onScan: { value in
+                    onScan(value)
+                    isPresented = false
+                },
+                onError: { message, denied in
+                    cameraError = message
+                    permissionDenied = denied
+                }
+            )
+            .ignoresSafeArea()
+
+            if cameraError.isEmpty {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.75),
+                                GenieTokens.Colors.blueLight.opacity(0.65),
+                                Color.white.opacity(0.75)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 2
                     )
-                    .frame(width: 250, height: 250)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .frame(width: 248, height: 248)
+                    .shadow(color: GenieTokens.Colors.blueLight.opacity(0.35), radius: 16)
+                    .allowsHitTesting(false)
+            }
 
-                    if !cameraError.isEmpty {
-                        Text(cameraError)
-                            .foregroundStyle(.orange)
-                            .multilineTextAlignment(.center)
-                            .padding()
-                    }
-
-                    Button("Dismiss") {
+            VStack(spacing: 16) {
+                HStack {
+                    Text("Scan Desktop QR")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
                         isPresented = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
                     }
-                    .foregroundStyle(.white)
+                    .genieGlassButton(prominent: false, circular: true)
+                    .frame(minWidth: GenieTokens.Layout.minTouchTarget, minHeight: GenieTokens.Layout.minTouchTarget)
+                    .accessibilityLabel("Dismiss scanner")
+                    .accessibilityIdentifier("qr-scanner-dismiss-button")
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+
+                Spacer()
+
+                if !cameraError.isEmpty {
+                    VStack(spacing: 14) {
+                        Image(systemName: "camera.fill")
+                            .font(.title2)
+                            .foregroundStyle(GenieTokens.Colors.statusConnecting)
+                        Text(cameraError)
+                            .font(.subheadline)
+                            .foregroundStyle(GenieTokens.Colors.textPrimary)
+                            .multilineTextAlignment(.center)
+
+                        HStack(spacing: 10) {
+                            if permissionDenied, let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                                Button("Open Settings") {
+                                    openURL(settingsURL)
+                                }
+                                .genieGlassButton(prominent: false)
+                            }
+
+                            Button("Enter Code Manually") {
+                                isPresented = false
+                            }
+                            .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
+                        }
+                    }
+                    .padding(20)
+                    .frame(maxWidth: 340)
+                    .genieGlassSurface(in: RoundedRectangle(cornerRadius: GenieTokens.Radius.lg, style: .continuous), interactive: true)
+                    .padding(.horizontal, 24)
+                } else {
+                    Text("Point camera at the QR code on your Genie3D desktop screen")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .genieGlassSurface(in: Capsule(), interactive: false)
+                        .padding(.horizontal, 24)
+                }
+
+                Spacer().frame(height: 28)
             }
-            .navigationTitle("Scan Desktop QR")
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("qr-scanner-modal")
     }
 }
 
-private final class PairingPreviewSurface: UIView {
-    var preview: AVCaptureVideoPreviewLayer?
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        preview?.frame = bounds
+private final class CameraPreviewHostView: UIView {
+    override class var layerClass: AnyClass {
+        AVCaptureVideoPreviewLayer.self
+    }
+
+    var previewLayer: AVCaptureVideoPreviewLayer {
+        // Guaranteed by `layerClass` override.
+        layer as! AVCaptureVideoPreviewLayer
     }
 }
 
-private struct PairingCameraPreview: UIViewRepresentable {
-    let onScan: (String) -> Void
-    let onError: (String) -> Void
+private final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.genie3d.companion.qrscanner", qos: .userInitiated)
+    private var isConfigured = false
+    private var isDisappearing = false
+    private var didEmitScan = false
+    private var runtimeErrorObserver: NSObjectProtocol?
 
-    func makeCoordinator() -> Coordinator { Coordinator(onScan: onScan, onError: onError) }
+    var onScan: (@MainActor (String) -> Void)?
+    var onError: (@MainActor (String, Bool) -> Void)?
 
-    func makeUIView(context: Context) -> PairingPreviewSurface {
-        let view = PairingPreviewSurface()
-        context.coordinator.start(view)
-        return view
+    override func loadView() {
+        let previewHost = CameraPreviewHostView()
+        previewHost.backgroundColor = .black
+        previewHost.previewLayer.videoGravity = .resizeAspectFill
+        previewHost.previewLayer.session = session
+        view = previewHost
     }
 
-    func updateUIView(_ view: PairingPreviewSurface, context: Context) {}
-
-    static func dismantleUIView(_ view: PairingPreviewSurface, coordinator: Coordinator) {
-        coordinator.stop()
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        runtimeErrorObserver = NotificationCenter.default.addObserver(
+            forName: .AVCaptureSessionRuntimeError,
+            object: session,
+            queue: .main
+        ) { [weak self] notification in
+            let err = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
+            let message = err?.localizedDescription ?? "Camera unavailable. Enter the pairing code manually."
+            Task { @MainActor [weak self] in
+                self?.onError?(message, false)
+            }
+        }
     }
 
-    final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
-        let session = AVCaptureSession()
-        let queue = DispatchQueue(label: "genie.pairing.camera")
-        let onScan: (String) -> Void
-        let onError: (String) -> Void
-        var scanned = false
-        var stopped = false
-
-        init(onScan: @escaping (String) -> Void, onError: @escaping (String) -> Void) {
-            self.onScan = onScan
-            self.onError = onError
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        sessionQueue.async { [weak self] in
+            self?.isDisappearing = false
         }
 
-        func start(_ view: PairingPreviewSurface) {
-            AVCaptureDevice.requestAccess(for: .video) { granted in
-                guard granted else {
-                    DispatchQueue.main.async {
-                        self.onError("Camera permission is required. You can also enter the pairing code in Settings.")
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            sessionQueue.async { [weak self] in
+                self?.configureAndStartOnSessionQueue()
+            }
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                guard let self else { return }
+                if granted {
+                    self.sessionQueue.async {
+                        self.configureAndStartOnSessionQueue()
                     }
-                    return
-                }
-                self.queue.async {
-                    guard !self.stopped else { return }
-                    do {
-                        guard let camera = AVCaptureDevice.default(for: .video) else {
-                            throw NSError(domain: "GenieCamera", code: 1)
-                        }
-                        let input = try AVCaptureDeviceInput(device: camera)
-                        let output = AVCaptureMetadataOutput()
-                        guard self.session.canAddInput(input), self.session.canAddOutput(output) else {
-                            throw NSError(domain: "GenieCamera", code: 2)
-                        }
-                        self.session.addInput(input)
-                        self.session.addOutput(output)
-                        output.setMetadataObjectsDelegate(self, queue: .main)
-                        guard output.availableMetadataObjectTypes.contains(.qr) else {
-                            throw NSError(domain: "GenieCamera", code: 3)
-                        }
-                        output.metadataObjectTypes = [.qr]
-                        DispatchQueue.main.async {
-                            let preview = AVCaptureVideoPreviewLayer(session: self.session)
-                            preview.videoGravity = .resizeAspectFill
-                            view.preview = preview
-                            view.layer.addSublayer(preview)
-                            view.setNeedsLayout()
-                        }
-                        self.session.startRunning()
-                    } catch {
-                        DispatchQueue.main.async {
-                            self.onError("Camera unavailable. Enter the pairing code in Settings.")
-                        }
+                } else {
+                    Task { @MainActor [weak self] in
+                        self?.onError?(
+                            "Camera permission is required to scan the QR code. You can enable it in Settings or enter the code manually.",
+                            true
+                        )
                     }
                 }
             }
+        case .denied, .restricted:
+            Task { @MainActor [weak self] in
+                self?.onError?(
+                    "Camera access is disabled. Enable Camera in iOS Settings or enter the pairing code manually.",
+                    true
+                )
+            }
+        @unknown default:
+            Task { @MainActor [weak self] in
+                self?.onError?("Camera unavailable. Enter the pairing code manually.", false)
+            }
         }
+    }
 
-        func stop() {
-            queue.async {
-                self.stopped = true
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.isDisappearing = true
+            if self.session.isRunning {
                 self.session.stopRunning()
             }
         }
+    }
 
-        func metadataOutput(
-            _ output: AVCaptureMetadataOutput,
-            didOutput metadataObjects: [AVMetadataObject],
-            from connection: AVCaptureConnection
-        ) {
-            guard !scanned,
-                  let code = metadataObjects.compactMap({ ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }).first else {
+    deinit {
+        if let observer = runtimeErrorObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        let session = self.session
+        sessionQueue.async {
+            if session.isRunning {
+                session.stopRunning()
+            }
+        }
+    }
+
+    private func configureAndStartOnSessionQueue() {
+        guard !isDisappearing, !didEmitScan else { return }
+
+        if !isConfigured {
+            var needsCommit = true
+            session.beginConfiguration()
+            defer {
+                if needsCommit {
+                    session.commitConfiguration()
+                }
+            }
+
+            do {
+                let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+                    ?? AVCaptureDevice.default(for: .video)
+                guard let camera else {
+                    Task { @MainActor [weak self] in
+                        self?.onError?("Camera unavailable on this device. Enter the pairing code manually.", false)
+                    }
+                    return
+                }
+
+                let input = try AVCaptureDeviceInput(device: camera)
+                guard session.canAddInput(input) else {
+                    Task { @MainActor [weak self] in
+                        self?.onError?("Camera input unavailable. Enter the pairing code manually.", false)
+                    }
+                    return
+                }
+                session.addInput(input)
+
+                let output = AVCaptureMetadataOutput()
+                guard session.canAddOutput(output) else {
+                    Task { @MainActor [weak self] in
+                        self?.onError?("QR metadata output unavailable. Enter the pairing code manually.", false)
+                    }
+                    return
+                }
+                session.addOutput(output)
+                output.setMetadataObjectsDelegate(self, queue: sessionQueue)
+
+                guard output.availableMetadataObjectTypes.contains(.qr) else {
+                    Task { @MainActor [weak self] in
+                        self?.onError?("QR scanning is unavailable on this camera. Enter the pairing code manually.", false)
+                    }
+                    return
+                }
+                output.metadataObjectTypes = [.qr]
+
+                session.commitConfiguration()
+                needsCommit = false
+                isConfigured = true
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.onError?("Camera unavailable. Enter the pairing code manually.", false)
+                }
                 return
             }
-            scanned = true
-            stop()
-            onScan(code)
         }
+
+        if !isDisappearing && !didEmitScan && !session.isRunning {
+            session.startRunning()
+        }
+    }
+
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput,
+        didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        guard !didEmitScan,
+              let code = metadataObjects.compactMap({ ($0 as? AVMetadataMachineReadableCodeObject)?.stringValue }).first,
+              !code.isEmpty else {
+            return
+        }
+        didEmitScan = true
+        if session.isRunning {
+            session.stopRunning()
+        }
+        Task { @MainActor [weak self] in
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            self?.onScan?(code)
+        }
+    }
+}
+
+private struct PairingCameraPreview: UIViewControllerRepresentable {
+    let onScan: @MainActor (String) -> Void
+    let onError: @MainActor (String, Bool) -> Void
+
+    func makeUIViewController(context: Context) -> QRScannerViewController {
+        let controller = QRScannerViewController()
+        controller.onScan = onScan
+        controller.onError = onError
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: QRScannerViewController, context: Context) {
+        uiViewController.onScan = onScan
+        uiViewController.onError = onError
     }
 }

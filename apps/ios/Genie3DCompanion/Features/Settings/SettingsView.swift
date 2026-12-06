@@ -5,6 +5,8 @@ public struct SettingsView: View {
     private var uploadQualityRaw: String = UploadQualityMode.compressed.rawValue
 
     @State private var showAdvanced = false
+    @State private var showScanner = false
+    @State private var scannedCode: String?
 
     public init() {}
 
@@ -18,7 +20,10 @@ public struct SettingsView: View {
                 GenieTokens.Colors.bgBase.ignoresSafeArea()
 
                 Form {
-                    PairingSectionContent()
+                    PairingSectionContent(
+                        onOpenScanner: { showScanner = true },
+                        externalScannedCode: $scannedCode
+                    )
 
                     Section {
                         LabeledContent("Motion Shutter Threshold", value: "15 cm / 12°")
@@ -80,6 +85,11 @@ public struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .fullScreenCover(isPresented: $showScanner) {
+                QRScannerModal(isPresented: $showScanner) { code in
+                    scannedCode = code
+                }
+            }
         }
     }
 }
