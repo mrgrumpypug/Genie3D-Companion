@@ -382,4 +382,33 @@ final class NavigationTests: XCTestCase {
         idleShot.lifetime = .keepAlways
         add(idleShot)
     }
+
+    @MainActor func testComposerPromptEnablesSendWithoutSavePrompt() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-workspace-ui-fixture")
+        app.launch()
+
+        let composer = app.otherElements["desktop-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "Missing desktop-composer")
+
+        let sendBtn = app.buttons["composer-send-button"]
+        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5), "Missing composer-send-button")
+        XCTAssertFalse(sendBtn.isEnabled, "Send button should start disabled when prompt is empty and fixture action is disabled")
+
+        let promptField = app.textViews["composer-prompt-field"].exists
+            ? app.textViews["composer-prompt-field"]
+            : app.textFields["composer-prompt-field"]
+        XCTAssertTrue(promptField.waitForExistence(timeout: 5), "Missing composer-prompt-field")
+        promptField.tap()
+        promptField.typeText("Retro ceramic robot")
+
+        XCTAssertFalse(app.buttons["Save prompt"].exists, "Save prompt button must be removed")
+        XCTAssertFalse(app.staticTexts["Unsaved changes"].exists, "Unsaved changes label must be removed")
+        XCTAssertTrue(sendBtn.isEnabled, "Send button should become enabled right away after typing a prompt")
+
+        let readyShot = XCTAttachment(screenshot: app.screenshot())
+        readyShot.name = "Composer-Ready-To-Send-\(UIDevice.current.systemVersion)"
+        readyShot.lifetime = .keepAlways
+        add(readyShot)
+    }
 }

@@ -21,7 +21,6 @@ import UniformTypeIdentifiers
 
     @FocusState private var composerFocused: Bool
     @State private var prompt = ""
-    @State private var promptRevision = ""
     @State private var promptDirty = false
     @State private var downloadFile: WorkspaceFile?
     @State private var downloadName = "model.glb"
@@ -241,7 +240,6 @@ import UniformTypeIdentifiers
             .onChange(of: model.workspace?.revision) { _, _ in
                 if !promptDirty {
                     prompt = model.workspace?.prompt ?? ""
-                    promptRevision = model.workspace?.revision ?? ""
                 }
             }
             .fileExporter(
@@ -457,7 +455,11 @@ import UniformTypeIdentifiers
         }
         let stagedInputs = (workspace?.inputs ?? []).filter { $0.role != "received" }
         let isOmniboxActive = composerFocused || workspace?.busy == true || workspace?.job?.state == "running"
-        let showSuggestions = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && stagedInputs.isEmpty
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSubmitPrompt = !trimmedPrompt.isEmpty
+            && workspace?.mode != "Advanced photogrammetry"
+            && workspace?.busy != true
+        let showSuggestions = trimmedPrompt.isEmpty && stagedInputs.isEmpty
 
         return VStack(alignment: .leading, spacing: 12) {
             if let workspace, !stagedInputs.isEmpty {
@@ -478,12 +480,10 @@ import UniformTypeIdentifiers
                 .tint(GenieTokens.Colors.blueLight)
                 .lineLimit(2...6)
                 .disabled(workspace != nil && !canEdit)
+                .accessibilityIdentifier("composer-prompt-field")
                 .onChange(of: prompt) { _, text in
                     guard let workspace else { return }
-                    if text != workspace.prompt && !promptDirty {
-                        promptRevision = workspace.revision
-                        promptDirty = true
-                    }
+                    promptDirty = text != workspace.prompt
                 }
 
             if showSuggestions {
@@ -493,8 +493,7 @@ import UniformTypeIdentifiers
                             Button {
                                 prompt = idea
                                 if let workspace {
-                                    promptRevision = workspace.revision
-                                    promptDirty = true
+                                    promptDirty = idea != workspace.prompt
                                 }
                             } label: {
                                 Text(idea)
@@ -510,23 +509,6 @@ import UniformTypeIdentifiers
                         }
                     }
                     .padding(.vertical, 2)
-                }
-            }
-
-            if let workspace, promptDirty {
-                HStack {
-                    Text("Unsaved changes")
-                        .font(.caption)
-                        .foregroundStyle(GenieTokens.Colors.textMuted)
-                    Spacer()
-                    Button("Save prompt") { savePrompt(workspace) }
-                        .genieGlassButton(prominent: false)
-                        .disabled(!canEdit)
-                }
-                if promptRevision != workspace.revision {
-                    Text("Desktop changed. Your draft is preserved; review before saving.")
-                        .font(.caption)
-                        .foregroundStyle(GenieTokens.Colors.statusConnecting)
                 }
             }
 
@@ -585,9 +567,10 @@ import UniformTypeIdentifiers
 
                     Spacer(minLength: 4)
 
-                    if let primary = actions.first {
+                    if let workspace, let primary = actions.first {
+                        let canSendPrimary = canEdit && (primary.enabled || (canSubmitPrompt && workspace.stage == "Input"))
                         Button {
-                            send(["type": "workspace_action", "action": primary.id])
+                            submitComposer(workspace, primary: primary)
                         } label: {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 16, weight: .bold))
@@ -596,9 +579,10 @@ import UniformTypeIdentifiers
                         }
                         .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary, circular: true)
                         .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
-                        .disabled(!canEdit || !primary.enabled || promptDirty)
-                        .opacity((!canEdit || !primary.enabled || promptDirty) ? 0.45 : 1.0)
+                        .disabled(!canSendPrimary)
+                        .opacity(canSendPrimary ? 1.0 : 0.45)
                         .accessibilityLabel(primary.label)
+                        .accessibilityIdentifier("composer-send-button")
                     } else {
                         Button(action: onOpenPairing) {
                             Image(systemName: "arrow.up")
@@ -610,6 +594,7 @@ import UniformTypeIdentifiers
                         .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
                         .opacity(0.6)
                         .accessibilityLabel("Pair desktop to generate")
+                        .accessibilityIdentifier("composer-send-button")
                     }
                 }
             }
@@ -935,12 +920,43 @@ import UniformTypeIdentifiers
         }
     }
 
-    private func savePrompt(_ workspace: WorkspaceDocument) {
+    private func submitComposer(_ workspace: WorkspaceDocument, primary: WorkspaceAction) {
+        composerFocused = false
         let text = prompt
-        let revision = promptRevision.isEmpty ? workspace.revision : promptRevision
+        let needsSave = promptDirty || text != workspace.prompt
+
         Task {
-            await model.send(["type": "workspace_edit", "field": "prompt", "value": text, "revision": revision])
-            if model.workspace?.prompt == text { promptDirty = false }
+            if needsSave {
+                await model.send([
+                    "type": "workspace_edit",
+                    "field": "prompt",
+                    "value": text,
+                    "revision": workspace.revision
+                ])
+                guard let updated = model.workspace, updated.prompt == text else { return }
+                promptDirty = false
+                let refreshedPrimary = updated.actions.first(where: { $0.id == primary.id && $0.enabled })
+                    ?? updated.actions.first(where: {
+                        $0.enabled
+                            && $0.id != "mask_stroke"
+                            && $0.id != "preview_edit"
+                            && !$0.id.hasPrefix("select:")
+                            && !$0.id.hasPrefix("include:")
+                            && !$0.id.hasPrefix("remove:")
+                    })
+                guard let targetAction = refreshedPrimary else { return }
+                await model.send([
+                    "type": "workspace_action",
+                    "action": targetAction.id,
+                    "revision": updated.revision
+                ])
+            } else {
+                await model.send([
+                    "type": "workspace_action",
+                    "action": primary.id,
+                    "revision": workspace.revision
+                ])
+            }
         }
     }
 
@@ -970,7 +986,7 @@ import UniformTypeIdentifiers
                 }
             }
             .buttonStyle(.plain)
-            .disabled(selection == nil || !canEdit || selection?.enabled == false || promptDirty)
+            .disabled(selection == nil || !canEdit || selection?.enabled == false)
             .accessibilityLabel("\(input.name), \(input.selected ? "selected" : "not selected")")
 
             if let action = removal {
@@ -982,7 +998,7 @@ import UniformTypeIdentifiers
                         .frame(width: 36, height: 36)
                 }
                 .buttonStyle(.plain)
-                .disabled(!canEdit || !action.enabled || promptDirty)
+                .disabled(!canEdit || !action.enabled)
                 .accessibilityLabel("Remove \(input.name)")
             }
         }
@@ -1047,7 +1063,7 @@ import UniformTypeIdentifiers
                 Text(action.label)
                     .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
             }
-            .disabled(!canEdit || !action.enabled || promptDirty)
+            .disabled(!canEdit || !action.enabled)
             if !action.enabled, let reason = action.reason {
                 Text(reason)
                     .font(.caption)
