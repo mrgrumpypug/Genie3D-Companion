@@ -348,4 +348,38 @@ final class NavigationTests: XCTestCase {
         discardAllBtn.tap()
         XCTAssertFalse(app.buttons["capture-send-button"].waitForExistence(timeout: 3), "Send button should disappear after discarding staged photos")
     }
+
+    @MainActor func testPairingConfirmationHeroCard() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-pairing-confirm-fixture")
+        app.launch()
+
+        XCTAssertTrue(waitForShell(in: app))
+        let pairBtn = app.buttons["pairing-status-pill"]
+        XCTAssertTrue(pairBtn.waitForExistence(timeout: 10))
+        pairBtn.tap()
+
+        let verificationCode = app.staticTexts["pairing-verification-code"]
+        XCTAssertTrue(verificationCode.waitForExistence(timeout: 10), "Missing hero 6-digit verification code")
+        XCTAssertEqual(verificationCode.label, "842999")
+        XCTAssertFalse(app.buttons["scan-pairing-qr-button"].exists, "Scan button must be hidden during confirmation")
+        XCTAssertFalse(app.staticTexts["Manual LAN Setup"].exists, "Manual LAN Setup must be hidden during confirmation")
+
+        let confirmShot = XCTAttachment(screenshot: app.screenshot())
+        confirmShot.name = "Pairing-Confirm-\(UIDevice.current.systemVersion)"
+        confirmShot.lifetime = .keepAlways
+        add(confirmShot)
+
+        let cancelBtn = app.buttons["pairing-cancel-button"]
+        XCTAssertTrue(cancelBtn.waitForExistence(timeout: 5), "Missing Cancel button on confirmation card")
+        cancelBtn.tap()
+
+        let scanBtn = app.buttons["scan-pairing-qr-button"]
+        XCTAssertTrue(scanBtn.waitForExistence(timeout: 5), "Pairing entry screen did not return after Cancel")
+
+        let idleShot = XCTAttachment(screenshot: app.screenshot())
+        idleShot.name = "Pairing-Idle-\(UIDevice.current.systemVersion)"
+        idleShot.lifetime = .keepAlways
+        add(idleShot)
+    }
 }

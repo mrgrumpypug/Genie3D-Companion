@@ -16,7 +16,8 @@ import AVFoundation
                 Form {
                     PairingSectionContent(
                         onOpenScanner: { showScanner = true },
-                        externalScannedCode: $scannedCode
+                        externalScannedCode: $scannedCode,
+                        showSectionHeader: false
                     )
                 }
                 .scrollContentBackground(.hidden)
@@ -44,6 +45,7 @@ import AVFoundation
 
     let onOpenScanner: () -> Void
     @Binding var externalScannedCode: String?
+    let showSectionHeader: Bool
 
     @State private var showManualPairing = false
     @State private var manualEndpoint = ""
@@ -52,117 +54,38 @@ import AVFoundation
     @State private var scannedInvitation = ""
     @State private var pairingMessage = ""
     @State private var pairingBusy = false
+    @State private var verificationNumber = ""
+    @State private var pairingTask: Task<Void, Never>?
+    @State private var pairingAttemptId = UUID()
 
     public init(
         onOpenScanner: @escaping () -> Void = {},
-        externalScannedCode: Binding<String?> = .constant(nil)
+        externalScannedCode: Binding<String?> = .constant(nil),
+        showSectionHeader: Bool = true
     ) {
         self.onOpenScanner = onOpenScanner
         _externalScannedCode = externalScannedCode
+        self.showSectionHeader = showSectionHeader
+        if ProcessInfo.processInfo.arguments.contains("-pairing-confirm-fixture") {
+            _pairingBusy = State(initialValue: true)
+            _verificationNumber = State(initialValue: "842999")
+        }
     }
 
     public var body: some View {
         Section {
             if let desktop = networkService.currentDesktop {
-                LabeledContent("Desktop", value: desktop.name)
-                LabeledContent("Endpoint", value: desktop.endpoint)
-                HStack {
-                    Text("Route")
-                    Spacer()
-                    ConnectionRouteBadge(
-                        state: networkService.connectionState,
-                        route: networkService.connectionRoute
-                    )
-                }
-                LabeledContent("Status", value: networkService.connectionState.rawValue)
-
-                Button("Refresh Workspace") {
-                    Task { await workspaceModel.refresh() }
-                }
-                .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-
-                Button("Unpair Device", role: .destructive) {
-                    networkService.forgetDesktop()
-                }
-                .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+                connectedDesktopContent(desktop)
+            } else if pairingBusy {
+                pairingInProgressContent
             } else {
-                VStack(spacing: 14) {
-                    Button {
-                        onOpenScanner()
-                    } label: {
-                        HStack {
-                            Image(systemName: "qrcode.viewfinder")
-                            Text("Scan Pairing QR Code")
-                                .fontWeight(.semibold)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
-                    }
-                    .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
-                    .disabled(pairingBusy)
-                    .accessibilityIdentifier("scan-pairing-qr-button")
-
-                    TextField("XXXX-XXXX", text: $pairingCode)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .multilineTextAlignment(.center)
-                        .font(.system(size: 28, weight: .bold, design: .monospaced))
-                        .disabled(pairingBusy)
-                        .onChange(of: pairingCode) { _, value in
-                            if !value.hasPrefix("https://") {
-                                let upper = value.uppercased()
-                                if upper != value { pairingCode = upper }
-                                if !scannedInvitation.isEmpty && !scannedInvitation.contains("code=\(upper)") {
-                                    scannedInvitation = ""
-                                }
-                            }
-                        }
-
-                    Button {
-                        startPairing(scannedInvitation.isEmpty ? pairingCode : scannedInvitation)
-                    } label: {
-                        Text(pairingBusy ? "Waiting for desktop approval…" : "Pair with desktop")
-                            .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
-                    }
-                    .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
-                    .disabled(pairingBusy || pairingCode.count < 8)
-
-                    if !pairingMessage.isEmpty {
-                        Text(pairingMessage)
-                            .font(.callout)
-                            .accessibilityLabel(pairingMessage)
-                    }
-                }
-                .padding(.vertical, 6)
-                .listRowSeparator(.hidden)
-
-                DisclosureGroup("Manual LAN Setup", isExpanded: $showManualPairing) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("http://192.168.1.50:8000", text: $manualEndpoint)
-                            .foregroundStyle(GenieTokens.Colors.textPrimary)
-                        TextField("Pairing Token", text: $manualToken)
-                            .foregroundStyle(GenieTokens.Colors.textPrimary)
-                        Button("Connect") {
-                            if !manualEndpoint.isEmpty && !manualToken.isEmpty {
-                                let desktop = PairedDesktop(
-                                    deviceId: UUID().uuidString,
-                                    name: "Genie3D Desktop",
-                                    endpoint: manualEndpoint,
-                                    fingerprint: "manual",
-                                    token: manualToken
-                                )
-                                networkService.saveDesktop(desktop)
-                                showManualPairing = false
-                            }
-                        }
-                        .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-                    }
-                    .padding(.vertical, 4)
-                }
-                .listRowSeparator(.hidden)
+                pairingEntryContent
             }
         } header: {
-            Text("Device Pairing")
-                .foregroundStyle(GenieTokens.Colors.textMuted)
+            if showSectionHeader {
+                Text("Device Pairing")
+                    .foregroundStyle(GenieTokens.Colors.textMuted)
+            }
         }
         .listRowBackground(GenieTokens.Colors.bgPanel)
         .onChange(of: externalScannedCode) { _, newValue in
@@ -170,24 +93,245 @@ import AVFoundation
             externalScannedCode = nil
             handleScannedCode(code)
         }
+        .onDisappear {
+            if pairingBusy {
+                cancelPairing()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func connectedDesktopContent(_ desktop: PairedDesktop) -> some View {
+        LabeledContent("Desktop", value: desktop.name)
+        LabeledContent("Endpoint", value: desktop.endpoint)
+        HStack {
+            Text("Route")
+            Spacer()
+            ConnectionRouteBadge(
+                state: networkService.connectionState,
+                route: networkService.connectionRoute
+            )
+        }
+        LabeledContent("Status", value: networkService.connectionState.rawValue)
+
+        Button("Refresh Workspace") {
+            Task { await workspaceModel.refresh() }
+        }
+        .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+
+        Button("Unpair Device", role: .destructive) {
+            networkService.forgetDesktop()
+        }
+        .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+    }
+
+    @ViewBuilder
+    private var pairingInProgressContent: some View {
+        if verificationNumber.isEmpty {
+            VStack(spacing: 14) {
+                ProgressView()
+                Text("Connecting to desktop…")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(GenieTokens.Colors.textSecondary)
+                Button("Cancel") {
+                    cancelPairing()
+                }
+                .genieGlassButton(prominent: false)
+                .accessibilityIdentifier("pairing-cancel-button")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 20)
+            .listRowSeparator(.hidden)
+        } else {
+            VStack(spacing: 16) {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Confirm on desktop")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(GenieTokens.Colors.statusOnline)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule()
+                        .fill(GenieTokens.Colors.statusOnline.opacity(0.14))
+                        .overlay(
+                            Capsule()
+                                .stroke(GenieTokens.Colors.statusOnline.opacity(0.35), lineWidth: 1)
+                        )
+                )
+
+                Text(verificationNumber)
+                    .font(.system(size: 40, weight: .heavy, design: .monospaced))
+                    .tracking(6)
+                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("pairing-verification-code")
+
+                Text("Make sure this number matches your desktop, then click Confirm & Pair there.")
+                    .font(.footnote)
+                    .foregroundStyle(GenieTokens.Colors.textMuted)
+                    .multilineTextAlignment(.center)
+
+                Button("Cancel") {
+                    cancelPairing()
+                }
+                .genieGlassButton(prominent: false)
+                .accessibilityIdentifier("pairing-cancel-button")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    @ViewBuilder
+    private var pairingEntryContent: some View {
+        VStack(spacing: 14) {
+            Button {
+                onOpenScanner()
+            } label: {
+                HStack {
+                    Image(systemName: "qrcode.viewfinder")
+                    Text("Scan Pairing QR Code")
+                        .fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
+            }
+            .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
+            .accessibilityIdentifier("scan-pairing-qr-button")
+
+            HStack(spacing: 10) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 1)
+                Text("or enter code")
+                    .font(.caption)
+                    .foregroundStyle(GenieTokens.Colors.textMuted)
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 1)
+            }
+
+            TextField("XXXX-XXXX", text: $pairingCode)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .multilineTextAlignment(.center)
+                .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(GenieTokens.Colors.bgElevated.opacity(0.65))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(GenieTokens.Colors.borderSubtle, lineWidth: 1)
+                        )
+                )
+                .onChange(of: pairingCode) { _, value in
+                    if !value.hasPrefix("https://") {
+                        let upper = value.uppercased()
+                        if upper != value { pairingCode = upper }
+                        if !scannedInvitation.isEmpty && !scannedInvitation.contains("code=\(upper)") {
+                            scannedInvitation = ""
+                        }
+                    }
+                }
+
+            if !pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    startPairing(scannedInvitation.isEmpty ? pairingCode : scannedInvitation)
+                } label: {
+                    Text("Pair with desktop")
+                        .frame(maxWidth: .infinity, minHeight: GenieTokens.Layout.minTouchTarget)
+                }
+                .genieGlassButton(prominent: true, tint: GenieTokens.Colors.bluePrimary)
+                .disabled(pairingCode.count < 8)
+            }
+
+            if !pairingMessage.isEmpty {
+                Text(pairingMessage)
+                    .font(.footnote)
+                    .foregroundStyle(GenieTokens.Colors.statusError)
+                    .multilineTextAlignment(.center)
+                    .accessibilityLabel(pairingMessage)
+            }
+        }
+        .padding(.vertical, 6)
+        .listRowSeparator(.hidden)
+
+        DisclosureGroup("Manual LAN Setup", isExpanded: $showManualPairing) {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("http://192.168.1.50:8000", text: $manualEndpoint)
+                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                TextField("Pairing Token", text: $manualToken)
+                    .foregroundStyle(GenieTokens.Colors.textPrimary)
+                Button("Connect") {
+                    if !manualEndpoint.isEmpty && !manualToken.isEmpty {
+                        let desktop = PairedDesktop(
+                            deviceId: UUID().uuidString,
+                            name: "Genie3D Desktop",
+                            endpoint: manualEndpoint,
+                            fingerprint: "manual",
+                            token: manualToken
+                        )
+                        networkService.saveDesktop(desktop)
+                        showManualPairing = false
+                    }
+                }
+                .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowSeparator(.hidden)
+    }
+
+    private func cancelPairing() {
+        pairingAttemptId = UUID()
+        pairingTask?.cancel()
+        pairingTask = nil
+        pairingBusy = false
+        verificationNumber = ""
+        pairingMessage = ""
     }
 
     private func startPairing(_ input: String) {
         guard !pairingBusy else { return }
+        let attempt = UUID()
+        pairingAttemptId = attempt
         pairingBusy = true
-        Task {
+        verificationNumber = ""
+        pairingMessage = ""
+        pairingTask?.cancel()
+        pairingTask = Task {
             do {
                 let desktop = try await RemotePairingClient.pair(code: input) { number in
-                    pairingMessage = "Check \(number) matches your desktop, then approve there."
+                    Task { @MainActor in
+                        guard pairingAttemptId == attempt else { return }
+                        verificationNumber = number
+                    }
                 }
                 await MainActor.run {
+                    guard pairingAttemptId == attempt else { return }
                     networkService.saveDesktop(desktop)
-                    pairingMessage = "Paired"
+                    pairingCode = ""
+                    scannedInvitation = ""
+                    verificationNumber = ""
+                    pairingMessage = ""
+                    pairingBusy = false
+                    pairingTask = nil
                 }
             } catch {
-                await MainActor.run { pairingMessage = error.localizedDescription }
+                await MainActor.run {
+                    guard pairingAttemptId == attempt, !Task.isCancelled else { return }
+                    pairingMessage = error.localizedDescription
+                    verificationNumber = ""
+                    pairingBusy = false
+                    pairingTask = nil
+                }
             }
-            await MainActor.run { pairingBusy = false }
         }
     }
 
