@@ -2,6 +2,7 @@ import XCTest
 import CoreVideo
 import ImageIO
 import UniformTypeIdentifiers
+import simd
 @testable import Genie3DCompanion
 
 final class Genie3DCompanionTests: XCTestCase {
