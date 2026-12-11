@@ -39,6 +39,7 @@ import org.json.JSONObject
 fun GenieCompanionApp(
     keystoreHelper: KeystoreHelper? = null,
     onStartCapture: () -> Unit = {},
+    deviceLock: DeviceLock? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -285,6 +286,7 @@ fun GenieCompanionApp(
                 CompanionDestination.SETTINGS -> {
                     SettingsScreen(
                         connectionState = connectionState,
+                        deviceLock = deviceLock,
                         currentDesktop = currentDesktop,
                         keystoreHelper = resolvedKeystoreHelper,
                         onPairRequested = { code, onError ->

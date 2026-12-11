@@ -143,9 +143,8 @@ final class NavigationTests: XCTestCase {
             || app.popUpButtons["composer-mode-picker"].exists
         XCTAssertTrue(modePickerExists, "Missing compact Mode dropdown picker")
 
-        let viewPickerExists = app.buttons["composer-view-picker"].exists
-            || app.popUpButtons["composer-view-picker"].exists
-        XCTAssertTrue(viewPickerExists, "Missing compact View dropdown picker")
+        let viewPicker = app.descendants(matching: .any)["composer-view-picker"].firstMatch
+        XCTAssertTrue(viewPicker.exists, "Missing compact View dropdown picker")
 
         XCTAssertFalse(app.staticTexts["Drill-Down"].exists, "Unnecessary Drill-Down heading must be removed")
         XCTAssertFalse(app.buttons["Instructions"].exists, "Instructions drill-down must be removed")
@@ -157,8 +156,51 @@ final class NavigationTests: XCTestCase {
         optionsShot.lifetime = .keepAlways
         add(optionsShot)
 
+        viewPicker.tap()
+        let front = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Front", "Front, Look")
+        ).firstMatch
+        XCTAssertTrue(front.waitForExistence(timeout: 5))
+        front.tap()
+        XCTAssertEqual(viewPicker.value as? String, "Front")
+
         app.buttons["Done"].tap()
         XCTAssertFalse(app.navigationBars["Options"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor func testRecentPhotoConsentCanBeDeclined() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-workspace-ui-fixture")
+        app.resetAuthorizationStatus(for: .photos)
+        app.launch()
+
+        let addInput = app.buttons["add-input-button"]
+        XCTAssertTrue(addInput.waitForExistence(timeout: 10))
+        addInput.tap()
+
+        let photos = app.buttons["add-input-photos"]
+        let camera = app.buttons["add-input-camera"]
+        let access = app.buttons["request-recent-photo-access"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 5))
+        XCTAssertTrue(camera.exists)
+        XCTAssertTrue(app.staticTexts["Files"].exists)
+        XCTAssertFalse(app.buttons["recent-photo-1"].exists)
+
+        XCTAssertTrue(access.exists)
+        access.tap()
+        let agreement = app.alerts["Show recent photos?"]
+        XCTAssertTrue(agreement.waitForExistence(timeout: 5))
+        agreement.buttons["Not now"].tap()
+        XCTAssertFalse(agreement.exists)
+        XCTAssertTrue(photos.isHittable)
+        XCTAssertTrue(camera.isHittable)
+        XCTAssertFalse(app.buttons["recent-photo-1"].exists)
+        XCTAssertFalse(app.buttons["add-recent-photos"].exists)
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Add-Input-Without-Photo-Access-\(UIDevice.current.systemVersion)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor func testComposerKeyboardDismissesAndStaysHiddenAfterSheet() {
@@ -218,8 +260,7 @@ final class NavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        // Must NOT appear on Workspace primary UI
-        XCTAssertFalse(app.staticTexts["Photo Upload Quality"].exists)
+        XCTAssertFalse(app.buttons["photo-upload-quality-picker"].exists)
 
         navigateToSection("Settings", in: app)
 
@@ -245,8 +286,13 @@ final class NavigationTests: XCTestCase {
         }
         advanced.tap()
 
-        XCTAssertTrue(app.staticTexts["Upload & Bandwidth"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["photo-upload-quality-picker"].exists)
+        let quality = app.descendants(matching: .any)["photo-upload-quality-picker"].firstMatch
+        XCTAssertTrue(quality.waitForExistence(timeout: 5))
+        quality.tap()
+        let original = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Original Quality")
+        ).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
     }
 
     @MainActor func testWaitingForConnectionQueueItem() {

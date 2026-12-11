@@ -1,8 +1,10 @@
 import SwiftUI
 
 @main
+@MainActor
 struct Genie3DCompanionApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var deviceLock = CompanionDeviceLock()
 
     init() {
         #if DEBUG
@@ -22,10 +24,22 @@ struct Genie3DCompanionApp: App {
 
     var body: some Scene {
         WindowGroup {
-            AdaptiveShell()
-                .preferredColorScheme(.dark)
+            ZStack {
+                if deviceLock.locked {
+                    CompanionLockScreen()
+                } else {
+                    AdaptiveShell()
+                        .accessibilityHidden(deviceLock.enabled && scenePhase != .active)
+                }
+                if deviceLock.enabled && scenePhase != .active {
+                    GenieTokens.Colors.bgBase.ignoresSafeArea()
+                }
+            }
+            .environmentObject(deviceLock)
+            .preferredColorScheme(.dark)
         }
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .background { deviceLock.lock() }
             if newPhase == .active {
                 NetworkService.shared.handleAppBecameActive()
             }

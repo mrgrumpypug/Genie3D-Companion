@@ -7,14 +7,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.core.content.ContextCompat
 import com.genie3d.companion.core.network.NetworkService
 import com.genie3d.companion.core.network.RemotePairingClient
 import com.genie3d.companion.core.storage.KeystoreHelper
+import com.genie3d.companion.ui.DeviceLock
+import com.genie3d.companion.ui.DeviceLockScreen
 import com.genie3d.companion.ui.GenieCompanionApp
 import com.genie3d.companion.ui.theme.Genie3DTheme
 
 class MainActivity : ComponentActivity() {
+    private lateinit var deviceLock: DeviceLock
     private val requestCameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _: Boolean ->
@@ -24,6 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        deviceLock = DeviceLock(this)
 
         RemotePairingClient.initialize(this)
 
@@ -34,19 +39,33 @@ class MainActivity : ComponentActivity() {
             NetworkService.shared.setDesktop(desktop)
         }
 
-        checkCameraPermission()
+        if (!deviceLock.locked) checkCameraPermission()
 
         setContent {
             Genie3DTheme {
-                GenieCompanionApp(
-                    keystoreHelper = keystoreHelper,
-                    onStartCapture = { checkCameraPermission() },
-                )
+                val shellState = rememberSaveableStateHolder()
+                if (deviceLock.locked) {
+                    DeviceLockScreen(deviceLock)
+                } else {
+                    shellState.SaveableStateProvider("companion-shell") {
+                        GenieCompanionApp(
+                            keystoreHelper = keystoreHelper,
+                            onStartCapture = { checkCameraPermission() },
+                            deviceLock = deviceLock,
+                        )
+                    }
+                }
             }
         }
     }
 
+    override fun onStop() {
+        deviceLock.lock()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        deviceLock.cancelVerification()
         NetworkService.shared.unregisterNetworkMonitor()
         super.onDestroy()
     }

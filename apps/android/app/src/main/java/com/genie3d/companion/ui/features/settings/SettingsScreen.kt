@@ -61,6 +61,7 @@ import com.genie3d.companion.core.model.ConnectionState
 import com.genie3d.companion.core.model.PairedDesktop
 import com.genie3d.companion.core.model.PhotoUploadQuality
 import com.genie3d.companion.core.storage.KeystoreHelper
+import com.genie3d.companion.ui.DeviceLock
 import com.genie3d.companion.ui.theme.GenieMonoCodeStyle
 import com.genie3d.companion.ui.theme.GenieTokens
 import com.genie3d.companion.ui.theme.ObsidianGlassCard
@@ -75,6 +76,7 @@ fun SettingsScreen(
     onUnpair: () -> Unit,
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
+    deviceLock: DeviceLock? = null,
 ) {
     var pairingCode by rememberSaveable { mutableStateOf("") }
     var pairingBusy by remember { mutableStateOf(false) }
@@ -289,6 +291,25 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        if (deviceLock != null) {
+            ObsidianGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Device lock", style = MaterialTheme.typography.titleMedium)
+                    if (deviceLock.enabled) {
+                        Text("Companion locks when you leave it.")
+                        Button(onClick = deviceLock::lock) { Text("Lock now") }
+                        OutlinedButton(onClick = deviceLock::turnOff) { Text("Turn off device lock") }
+                    } else {
+                        Text("Use your device’s screen lock to open Companion.")
+                        Button(onClick = deviceLock::verify, enabled = !deviceLock.authenticating) {
+                            Text("Set up device lock")
+                        }
+                    }
+                    deviceLock.feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }

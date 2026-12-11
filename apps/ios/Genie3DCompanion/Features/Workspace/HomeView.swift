@@ -1,4 +1,5 @@
 import SwiftUI
+import Photos
 import PhotosUI
 import UniformTypeIdentifiers
 
@@ -27,10 +28,13 @@ import UniformTypeIdentifiers
     @State private var downloadName = "model.glb"
     @State private var savingDownload = false
     @State private var showCascadeSheet = false
+    @State private var showInputPicker = false
+    @State private var pendingInputSource: WorkspaceInputSource?
     @State private var showDesktopMediaSheet = false
     @State private var showPhotoPicker = false
     @State private var showFileImporter = false
     @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var importingPhotos = false
     @State private var importError = ""
     @State private var resolvedPreviewURL: URL?
 
@@ -238,9 +242,19 @@ import UniformTypeIdentifiers
                         },
                         onDismiss: { showCascadeSheet = false }
                     )
-                    .presentationDetents(workspace.stage == "Input" ? [.height(280), .medium] : [.medium, .large])
+                    .presentationDetents(workspace.stage == "Input" ? [.height(320), .large] : [.medium, .large])
                     .presentationDragIndicator(.visible)
                 }
+            }
+            .sheet(isPresented: $showInputPicker, onDismiss: openSelectedInputSource) {
+                WorkspaceInputPicker(
+                    desktopConnected: networkService.connectionState.isConnected,
+                    availableQueueSlots: max(0, 20 - networkService.uploadQueue.count)
+                ) { source in
+                    pendingInputSource = source
+                    showInputPicker = false
+                }
+                .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showDesktopMediaSheet, onDismiss: {
                 DispatchQueue.main.async {
@@ -302,7 +316,10 @@ import UniformTypeIdentifiers
             }
             .onChange(of: selectedPhotos) { _, photos in
                 guard !photos.isEmpty else { return }
+                selectedPhotos = []
+                importingPhotos = true
                 Task {
+                    defer { importingPhotos = false }
                     importError = ""
                     for photo in photos {
                         do {
@@ -310,22 +327,11 @@ import UniformTypeIdentifiers
                                 importError = "Photo unavailable."
                                 continue
                             }
-                            guard networkService.uploadQueue.count < 20 else {
-                                importError = "The queue supports up to 20 photos."
-                                break
-                            }
-                            let prepared = try CompanionPhotoImport.prepare(data)
-                            networkService.enqueuePhoto(
-                                fileURL: prepared.url,
-                                filename: prepared.name,
-                                metadata: nil,
-                                uploadMetadata: prepared.uploadMetadata
-                            )
+                            if try !enqueueImage(data) { break }
                         } catch {
                             importError = error.localizedDescription
                         }
                     }
-                    selectedPhotos = []
                 }
             }
         }
@@ -572,38 +578,10 @@ import UniformTypeIdentifiers
 
             GenieGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
-                    Menu {
-                        Button {
-                            dismissKeyboard()
-                            selectedTab = 1
-                        } label: {
-                            Label("Take Photo", systemImage: "camera")
-                        }
-                        Button {
-                            dismissKeyboard()
-                            DispatchQueue.main.async {
-                                showPhotoPicker = true
-                            }
-                        } label: {
-                            Label("Photo Library", systemImage: "photo.on.rectangle")
-                        }
-                        Button {
-                            dismissKeyboard()
-                            DispatchQueue.main.async {
-                                showFileImporter = true
-                            }
-                        } label: {
-                            Label("Choose File", systemImage: "doc")
-                        }
-                        if networkService.connectionState.isConnected {
-                            Button {
-                                dismissKeyboard()
-                                DispatchQueue.main.async {
-                                    showDesktopMediaSheet = true
-                                }
-                            } label: {
-                                Label("Desktop Media", systemImage: "folder.badge.plus")
-                            }
+                    Button {
+                        dismissKeyboard()
+                        DispatchQueue.main.async {
+                            showInputPicker = true
                         }
                     } label: {
                         Image(systemName: "plus")
@@ -613,6 +591,8 @@ import UniformTypeIdentifiers
                             .genieGlassSurface(in: Circle(), interactive: true)
                             .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
                     }
+                    .buttonStyle(.plain)
+                    .disabled(importingPhotos)
                     .accessibilityLabel("Add input")
                     .accessibilityIdentifier("add-input-button")
 
@@ -633,7 +613,7 @@ import UniformTypeIdentifiers
                     }
                     .genieGlassButton(prominent: false, circular: true)
                     .frame(width: GenieTokens.Layout.minTouchTarget, height: GenieTokens.Layout.minTouchTarget)
-                    .accessibilityLabel("Model & mode options")
+                    .accessibilityLabel("Workspace options")
                     .accessibilityIdentifier("model-cascade-button")
 
                     if let workspace, let tool = activeTool(in: workspace) {
@@ -697,6 +677,11 @@ import UniformTypeIdentifiers
                 }
             }
 
+            if importingPhotos {
+                ProgressView("Adding photos…")
+                    .font(.footnote)
+                    .controlSize(.small)
+            }
             if !importError.isEmpty {
                 Text(importError)
                     .font(.caption)
@@ -820,35 +805,23 @@ import UniformTypeIdentifiers
     }
 
     private func compactFieldsCard(_ workspace: WorkspaceDocument) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(workspace.fields.filter {
-                $0.readOnly == true || $0.id == "model" || $0.id == "octree_resolution" || $0.id == "octreeResolution"
-            }) { field in
-                HStack {
-                    Text(field.label)
-                        .foregroundStyle(GenieTokens.Colors.textMuted)
-                    Spacer()
-                    Text(field.options?.first(where: { $0.id == field.value.display })?.label ?? field.value.display)
-                        .foregroundStyle(GenieTokens.Colors.textPrimary)
-                        .multilineTextAlignment(.trailing)
-                }
-                .font(.subheadline)
+        Button {
+            dismissKeyboard()
+            showCascadeSheet = true
+        } label: {
+            HStack {
+                Label(workspace.stage == "Result" ? "Export settings" : "Generation settings", systemImage: "slider.horizontal.3")
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .accessibilityHidden(true)
             }
-            Button {
-                dismissKeyboard()
-                showCascadeSheet = true
-            } label: {
-                HStack {
-                    Text(workspace.stage == "Result" ? "Export settings" : "Generation settings")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }
-                .foregroundStyle(GenieTokens.Colors.blueLight)
-                .frame(minHeight: GenieTokens.Layout.minTouchTarget)
-            }
+            .foregroundStyle(GenieTokens.Colors.blueLight)
+            .frame(minHeight: GenieTokens.Layout.minTouchTarget)
+            .contentShape(Rectangle())
+            .padding(.horizontal, 16)
+            .obsidianPanel(cornerRadius: GenieTokens.Radius.lg)
         }
-        .padding(16)
-        .obsidianPanel(cornerRadius: GenieTokens.Radius.lg)
+        .buttonStyle(.plain)
     }
 
     private func jobCard(_ job: WorkspaceJob) -> some View {
@@ -1015,6 +988,76 @@ import UniformTypeIdentifiers
         .presentationDetents([.medium, .large])
     }
 
+    private func openSelectedInputSource() {
+        dismissKeyboard()
+        guard let source = pendingInputSource else { return }
+        pendingInputSource = nil
+        switch source {
+        case .photos:
+            showPhotoPicker = true
+        case .camera:
+            selectedTab = 1
+        case .files:
+            showFileImporter = true
+        case .desktopMedia:
+            showDesktopMediaSheet = true
+        case .recentPhotos(let identifiers):
+            importingPhotos = true
+            Task { await enqueueRecentPhotos(identifiers) }
+        }
+    }
+
+    private func enqueueRecentPhotos(_ identifiers: [String]) async {
+        defer { importingPhotos = false }
+        importError = ""
+        for id in identifiers {
+            let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            guard access == .authorized || access == .limited else {
+                importError = "Recent photos require photo access."
+                return
+            }
+            guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
+                importError = "A selected photo is no longer available."
+                continue
+            }
+            do {
+                let data: Data? = try await withCheckedThrowingContinuation { continuation in
+                    let options = PHImageRequestOptions()
+                    options.isNetworkAccessAllowed = true
+                    PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, info in
+                        if let error = info?[PHImageErrorKey] as? Error {
+                            continuation.resume(throwing: error)
+                        } else {
+                            continuation.resume(returning: data)
+                        }
+                    }
+                }
+                guard let data else {
+                    importError = "A selected photo is unavailable."
+                    continue
+                }
+                if try !enqueueImage(data) { break }
+            } catch {
+                importError = error.localizedDescription
+            }
+        }
+    }
+
+    private func enqueueImage(_ data: Data) throws -> Bool {
+        guard networkService.uploadQueue.count < 20 else {
+            importError = "The queue supports up to 20 photos."
+            return false
+        }
+        let prepared = try CompanionPhotoImport.prepare(data)
+        networkService.enqueuePhoto(
+            fileURL: prepared.url,
+            filename: prepared.name,
+            metadata: nil,
+            uploadMetadata: prepared.uploadMetadata
+        )
+        return true
+    }
+
     private func enqueueImageURLs(_ urls: [URL]) {
         importError = ""
         for url in urls {
@@ -1023,18 +1066,7 @@ import UniformTypeIdentifiers
                 if accessed { url.stopAccessingSecurityScopedResource() }
             }
             do {
-                let data = try Data(contentsOf: url)
-                guard networkService.uploadQueue.count < 20 else {
-                    importError = "The queue supports up to 20 photos."
-                    break
-                }
-                let prepared = try CompanionPhotoImport.prepare(data)
-                networkService.enqueuePhoto(
-                    fileURL: prepared.url,
-                    filename: prepared.name,
-                    metadata: nil,
-                    uploadMetadata: prepared.uploadMetadata
-                )
+                if try !enqueueImage(Data(contentsOf: url)) { break }
             } catch {
                 importError = error.localizedDescription
             }

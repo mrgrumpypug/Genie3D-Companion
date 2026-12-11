@@ -1,10 +1,15 @@
 import SwiftUI
 
 public struct SettingsView: View {
+    @EnvironmentObject private var deviceLock: CompanionDeviceLock
+
     @AppStorage(UploadQualityPreferences.userDefaultsKey)
     private var uploadQualityRaw: String = UploadQualityMode.compressed.rawValue
 
     @State private var showAdvanced = false
+    @State private var showDeviceLock = false
+    @State private var showScanSettings = false
+    @State private var showAbout = false
     @State private var showScanner = false
     @State private var scannedCode: String?
 
@@ -26,58 +31,59 @@ public struct SettingsView: View {
                     )
 
                     Section {
-                        LabeledContent("Motion Shutter Threshold", value: "15 cm / 12°")
-                        LabeledContent("Max Velocity Guard", value: "0.4 m/s (Anti-blur)")
-                        LabeledContent("Tracking System", value: "ARKit 6 WorldTracking")
-                    } header: {
-                        Text("Genie Scan Configuration")
-                            .foregroundStyle(GenieTokens.Colors.textMuted)
-                    }
-                    .listRowBackground(GenieTokens.Colors.bgPanel)
-
-                    Section {
-                        DisclosureGroup(isExpanded: $showAdvanced) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Upload & Bandwidth")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(GenieTokens.Colors.textMuted)
-
-                                Picker("Photo Upload Quality", selection: $uploadQualityRaw) {
-                                    ForEach(UploadQualityMode.allCases, id: \.rawValue) { mode in
-                                        Text(mode.displayName).tag(mode.rawValue)
-                                    }
-                                }
-                                .accessibilityIdentifier("photo-upload-quality-picker")
-
-                                Text(uploadQualityMode.detailDescription)
-                                    .font(.caption)
-                                    .foregroundStyle(
-                                        uploadQualityMode == .original
-                                            ? GenieTokens.Colors.statusConnecting
-                                            : GenieTokens.Colors.textMuted
-                                    )
+                        DisclosureGroup(isExpanded: $showDeviceLock) {
+                            if deviceLock.enabled {
+                                Button("Lock now") { deviceLock.lock() }
+                                Button("Turn off device lock") { deviceLock.turnOff() }
+                            } else {
+                                Button("Set up device lock") { Task { await deviceLock.verify() } }
+                                    .disabled(deviceLock.authenticating)
                             }
-                            .padding(.vertical, 6)
+                            if let feedback = deviceLock.feedback {
+                                Text(feedback).font(.footnote)
+                            }
+                        } label: {
+                            LabeledContent("Device lock", value: deviceLock.enabled ? "On" : "Off")
+                        }
+
+                        DisclosureGroup("Scan configuration", isExpanded: $showScanSettings) {
+                            LabeledContent("Motion shutter threshold", value: "15 cm / 12°")
+                            LabeledContent("Max velocity", value: "0.4 m/s")
+                            LabeledContent("Tracking system", value: "ARKit 6 WorldTracking")
+                        }
+
+                        DisclosureGroup(isExpanded: $showAdvanced) {
+                            Menu {
+                                ForEach(UploadQualityMode.allCases, id: \.rawValue) { mode in
+                                    Toggle(isOn: Binding(
+                                        get: { uploadQualityMode == mode },
+                                        set: { if $0 { uploadQualityRaw = mode.rawValue } }
+                                    )) {
+                                        Text(mode.displayName)
+                                        Text(mode.detailDescription)
+                                    }
+                                    .menuActionDismissBehavior(.enabled)
+                                }
+                            } label: {
+                                LabeledContent("Photo upload quality", value: uploadQualityMode.displayName)
+                            }
+                            .menuOrder(.fixed)
+                            .accessibilityLabel("Photo upload quality")
+                            .accessibilityValue(uploadQualityMode.displayName)
+                            .accessibilityIdentifier("photo-upload-quality-picker")
                         } label: {
                             Text("Advanced")
                                 .accessibilityIdentifier("advanced-disclosure")
                                 .accessibilityAddTraits(.isButton)
                         }
-                    } header: {
-                        Text("Bandwidth & Diagnostics")
-                            .foregroundStyle(GenieTokens.Colors.textMuted)
-                    }
-                    .listRowBackground(GenieTokens.Colors.bgPanel)
 
-                    Section {
-                        LabeledContent(
-                            "Version",
-                            value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))"
-                        )
-                        LabeledContent("Engine Target", value: "Genie3D Windows 11")
-                    } header: {
-                        Text("About")
-                            .foregroundStyle(GenieTokens.Colors.textMuted)
+                        DisclosureGroup("About", isExpanded: $showAbout) {
+                            LabeledContent(
+                                "Version",
+                                value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))"
+                            )
+                            LabeledContent("Engine target", value: "Genie3D Windows 11")
+                        }
                     }
                     .listRowBackground(GenieTokens.Colors.bgPanel)
                 }
