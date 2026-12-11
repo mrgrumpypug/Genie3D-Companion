@@ -99,6 +99,11 @@ export class ConnectionStateMachine {
     void this.connect();
   }
 
+  public clearPairedDevice(): void {
+    this.pairedDevice = null;
+    this.disconnect();
+  }
+
   public async connect(): Promise<void> {
     if (!this.pairedDevice) {
       this.transition('unpaired');

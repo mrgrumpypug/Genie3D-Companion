@@ -1,11 +1,12 @@
 import { DesktopWorkspace } from './services/desktopWorkspace';
 import { StorageService } from './services/storage';
+import { PairingVault } from './services/pairingVault';
 import { ConnectionStateMachine } from './services/stateMachine';
 import { ApiService } from './services/api';
 import { prepareImageForUpload } from './services/imageCompression';
 import { preview3dCache } from './services/preview3dCache';
 import { CaptureQueueItem, ProjectInfo } from './types';
-import { requestPairing } from '../../../packages/pairing-client/client';
+import { closePeerSession, requestPairing } from '../../../packages/pairing-client/client';
 import type { UploadMode } from '../../../packages/pairing-client/client';
 import { PEER_SERVICE } from '../../../packages/pairing-client/peerDiscovery';
 import type { WorkspaceMediaItem, WorkspaceProjectSummary } from '../../../packages/pairing-client/workspace';
@@ -13,6 +14,7 @@ import { TransferControl } from './services/transferControl';
 import { applyDesignTokens } from './ui/themeTokens';
 import { GenerationMiniPlayer } from './ui/generationMiniPlayer';
 import { ProjectsDrawerView } from './ui/projectsDrawer';
+import { bindDeviceLock, deviceLockScreen, deviceLockSettings } from './ui/deviceLock';
 
 const escapeText = (value: string) =>
   value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -47,6 +49,7 @@ function registerServiceWorker(): void {
 }
 
 class CompanionApp {
+  private pairing = new PairingVault();
   private stateMachine: ConnectionStateMachine;
   private queue: CaptureQueueItem[] = [];
   private currentStream: MediaStream | null = null;
@@ -68,8 +71,7 @@ class CompanionApp {
     applyDesignTokens();
     registerServiceWorker();
 
-    const savedDevice = StorageService.getPairedDevice();
-    this.stateMachine = new ConnectionStateMachine(savedDevice);
+    this.stateMachine = new ConnectionStateMachine(this.pairing.device);
     this.selectedProjectId = StorageService.getSelectedProject();
     this.initUI();
 
@@ -103,6 +105,39 @@ class CompanionApp {
     }
 
     this.setupListeners();
+    bindDeviceLock(this.pairing, () => this.lockWorkspace(), () => this.resumeWorkspace());
+    if (!this.pairing.locked) this.openPairingLink();
+  }
+
+  private lockWorkspace(): void {
+    const pairingDialog = document.querySelector<HTMLDialogElement>('#code-pairing');
+    pairingDialog?.close();
+    this.workspace?.closeOptions();
+    this.setDrawerOpen(false);
+    this.currentStream?.getTracks().forEach(track => track.stop());
+    this.currentStream = null;
+
+    for (const [id, control] of this.transferControls) {
+      const item = this.queue.find(item => item.id === id);
+      if (item?.status === 'importing') continue;
+      if (item?.status === 'uploading') item.status = 'waiting_for_connection';
+      control.cancel();
+    }
+    const remote = this.stateMachine.getDevice()?.remote;
+    this.stateMachine.clearPairedDevice();
+    if (remote && !this.queue.some(item => item.status === 'importing')) closePeerSession(remote.deviceId);
+    this.renderQueue();
+  }
+
+  private resumeWorkspace(): void {
+    const device = this.pairing.device;
+    this.lastHubFetchAt = 0;
+    if (device) this.stateMachine.setPairedDevice(device);
+    if (document.querySelector('[data-screen="capture"]:not([hidden])')) void this.startCamera();
+    this.openPairingLink();
+  }
+
+  private openPairingLink(): void {
     const fields = new URLSearchParams(location.hash.slice(1));
     const code = fields.has('address') ? location.href : fields.get('code');
     if (code) {
@@ -304,6 +339,8 @@ class CompanionApp {
               </div>
             </section>
 
+            ${deviceLockSettings}
+
             <details class="card settings-advanced-card" id="settings-advanced">
               <summary>Advanced</summary>
               <div class="advanced-section">
@@ -362,6 +399,7 @@ class CompanionApp {
             .join('')}
         </nav>
       </div>
+      ${deviceLockScreen}
     `;
 
     const miniSlot = document.getElementById('mini-player-slot');
@@ -478,17 +516,22 @@ class CompanionApp {
 
   private async startCamera(facingMode: 'environment' | 'user' = 'environment'): Promise<void> {
     const video = document.getElementById('viewfinder') as HTMLVideoElement;
-    if (!video) return;
+    if (!video || this.pairing.locked) return;
 
     if (this.currentStream) {
       this.currentStream.getTracks().forEach(t => t.stop());
     }
 
     try {
-      this.currentStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
         audio: false,
       });
+      if (this.pairing.locked) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      this.currentStream = stream;
       video.srcObject = this.currentStream;
       const feedback = document.getElementById('camera-feedback');
       if (feedback) feedback.hidden = true;
@@ -532,9 +575,13 @@ class CompanionApp {
     }
     document.getElementById('btn-settings-pair')?.addEventListener('click', () => this.showCodePairing());
     document.getElementById('btn-reconnect')?.addEventListener('click', () => this.stateMachine.connect());
-    document.getElementById('btn-forget')?.addEventListener('click', () => {
-      StorageService.clearPairedDevice();
-      location.reload();
+    document.getElementById('btn-forget')?.addEventListener('click', async () => {
+      try {
+        await this.pairing.save(null);
+        location.reload();
+      } catch (error) {
+        alert(error instanceof Error ? error.message : 'Could not forget the desktop.');
+      }
     });
     document.getElementById('btn-retry-failed')?.addEventListener('click', () => {
       const connStatus = this.stateMachine.getStatus();
@@ -691,7 +738,7 @@ class CompanionApp {
   }
 
   private showCodePairing(initialCode = '', autoStart = false): void {
-    if (document.getElementById('code-pairing')) return;
+    if (this.pairing.locked || document.getElementById('code-pairing')) return;
     const dialog = document.createElement('dialog');
     dialog.id = 'code-pairing';
     const cancellation = new AbortController();
@@ -712,11 +759,14 @@ class CompanionApp {
       cancellation.abort();
       dialog.remove();
     });
-    dialog.querySelector('#pair-local-connect')!.addEventListener('click', () => {
+    dialog.querySelector('#pair-local-connect')!.addEventListener('click', async () => {
       const value = dialog.querySelector<HTMLInputElement>('#pair-local')!.value;
-      if (value) {
-        this.handlePairingInput(value);
+      if (!value) return;
+      try {
+        await this.handlePairingInput(value);
         dialog.close();
+      } catch (error) {
+        feedback.textContent = error instanceof Error ? error.message : 'Local pairing failed.';
       }
     });
 
@@ -725,7 +775,7 @@ class CompanionApp {
       input.disabled = true;
       feedback.textContent = 'Connecting to your computer…';
       try {
-        const saved = StorageService.getPairedDevice()?.remote;
+        const saved = this.pairing.device?.remote;
         const known = saved?.service?.startsWith('direct:https://')
           ? { service: saved.service, desktopPublicKey: saved.desktopPublicKey, tlsPin: saved.tlsPin }
           : undefined;
@@ -752,7 +802,8 @@ class CompanionApp {
           pairedAt: Date.now(),
           remote,
         };
-        StorageService.savePairedDevice(record);
+        cancellation.signal.throwIfAborted();
+        await this.pairing.save(record);
         this.stateMachine.setPairedDevice(record);
         dialog.close();
       } catch (error) {
@@ -775,35 +826,29 @@ class CompanionApp {
     }
   }
 
-  private handlePairingInput(input: string): void {
-    try {
-      let endpoint = '';
-      let token = '';
-      if (input.startsWith('http')) {
-        const url = new URL(input);
-        endpoint = `${url.protocol}//${url.host}`;
-        token = url.searchParams.get('token') || url.hash.replace('#token=', '') || '';
-      } else {
-        const parsed = JSON.parse(input);
-        endpoint = parsed.endpoint;
-        token = parsed.sid || parsed.token || '';
-      }
-
-      if (endpoint && token) {
-        const record = {
-          deviceId: crypto.randomUUID(),
-          deviceName: 'Companion Web',
-          desktopEndpoint: endpoint,
-          desktopFingerprint: 'verified',
-          accessToken: token,
-          pairedAt: Date.now(),
-        };
-        StorageService.savePairedDevice(record);
-        this.stateMachine.setPairedDevice(record);
-      }
-    } catch (e) {
-      alert(`Invalid pairing format: ${String(e)}`);
+  private async handlePairingInput(input: string): Promise<void> {
+    let endpoint: string;
+    let token: string;
+    if (input.startsWith('http')) {
+      const url = new URL(input);
+      endpoint = `${url.protocol}//${url.host}`;
+      token = url.searchParams.get('token') || url.hash.replace('#token=', '');
+    } else {
+      const parsed = JSON.parse(input);
+      endpoint = parsed.endpoint;
+      token = parsed.sid || parsed.token;
     }
+    if (!endpoint || !token) throw new Error('Enter a connection link with its pairing token.');
+    const record = {
+      deviceId: crypto.randomUUID(),
+      deviceName: 'Companion Web',
+      desktopEndpoint: endpoint,
+      desktopFingerprint: 'verified',
+      accessToken: token,
+      pairedAt: Date.now(),
+    };
+    await this.pairing.save(record);
+    this.stateMachine.setPairedDevice(record);
   }
 
   private async refreshProjects(force = false): Promise<void> {
@@ -1194,7 +1239,8 @@ class CompanionApp {
       this.transferControls.delete(next.id);
       this.isProcessingQueue = false;
       this.renderQueue();
-      if (next.status !== 'waiting_for_connection') {
+      if (this.pairing.locked && device.remote) closePeerSession(device.remote.deviceId);
+      if (next.status !== 'waiting_for_connection' || control.signal.aborted) {
         void this.processQueue();
       }
     }

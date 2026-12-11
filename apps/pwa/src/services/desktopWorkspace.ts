@@ -241,6 +241,10 @@ export class DesktopWorkspace {
     this.callbacks.onSnapshot?.(this.snapshot, this.synchronized);
   }
 
+  public closeOptions(): void {
+    this.cascade.close();
+  }
+
   public async refresh(): Promise<void> {
     if (this.loading || this.sending || this.downloading || this.pendingPreviewEdit) return;
     const device = this.device();
@@ -594,6 +598,7 @@ export class DesktopWorkspace {
       const bytes = await ApiService.download(device, file, percent =>
         this.setMessage(`Downloading GLB · ${Math.round(percent)}%`),
       );
+      if (this.device() !== device) return;
       const url = URL.createObjectURL(new Blob([bytes], { type: 'model/gltf-binary' }));
       const link = document.createElement('a');
       link.href = url;
