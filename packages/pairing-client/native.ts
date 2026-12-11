@@ -45,6 +45,7 @@ async function execute(input: string | {
   download?: import('./workspace').WorkspaceDownload;
   preview?: Preview3DMetadata;
   uploadId?: string;
+  destination?: 'library';
   control?: string;
   uploadMode?: UploadMode;
   originalWidth?: number;
@@ -68,7 +69,7 @@ async function execute(input: string | {
     }
     return record;
   }
-  if (request.action === 'forget') { for (const entry of uploads.values()) entry.control.cancel(); uploads.clear(); if (active) closePeerSession(active.deviceId); active = null; return {}; }
+  if (request.action === 'forget' || request.action === 'lock') { for (const entry of uploads.values()) entry.control.cancel(); uploads.clear(); if (active) closePeerSession(active.deviceId); active = null; return {}; }
   if (!request.record || (!request.record.service.startsWith('direct:https://') && request.record.service !== PEER_SERVICE)) throw new Error('Pair this phone again.');
   if (active && active.deviceId !== request.record.deviceId) closePeerSession(active.deviceId);
   active = request.record;
@@ -125,6 +126,7 @@ async function execute(input: string | {
       if (request.exifBaked !== undefined) meta.exifBaked = request.exifBaked;
       const uploadOptions: UploadOptions & { transferId?: string } = {
         transferId: id,
+        destination: request.destination,
         signal: entry.control.signal,
         waitUntilReady: () => entry.control.waitUntilReady(),
         onCommit: () => { entry.committing = true; committingUploads.set(key, Date.now() + 300000); if (committingUploads.size > 256) committingUploads.delete(committingUploads.keys().next().value!); emit({ type: 'upload', uploadId: id, state: 'importing', progress: 100 }); },

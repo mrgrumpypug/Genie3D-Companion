@@ -5,12 +5,12 @@ final class NavigationTests: XCTestCase {
     private func waitForShell(in app: XCUIApplication, timeout: TimeInterval = 20) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if app.tabBars.firstMatch.exists || app.descendants(matching: .any)["adaptive-split-shell"].firstMatch.exists {
+            if app.buttons["sidebar-drawer-button"].exists || app.descendants(matching: .any)["adaptive-split-shell"].firstMatch.exists {
                 return true
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
-        return app.tabBars.firstMatch.exists || app.descendants(matching: .any)["adaptive-split-shell"].firstMatch.exists
+        return app.buttons["sidebar-drawer-button"].exists || app.descendants(matching: .any)["adaptive-split-shell"].firstMatch.exists
     }
 
     @MainActor
@@ -34,10 +34,13 @@ final class NavigationTests: XCTestCase {
     @MainActor
     private func navigateToSection(_ title: String, in app: XCUIApplication) {
         XCTAssertTrue(waitForShell(in: app), "App shell did not appear")
-        let tabs = app.tabBars.firstMatch
-        if tabs.exists {
-            XCTAssertTrue(tabs.buttons[title].waitForExistence(timeout: 10), "Missing native tab: \(title)")
-            tabs.buttons[title].tap()
+        let drawer = app.buttons["sidebar-drawer-button"]
+        if drawer.exists {
+            drawer.tap()
+            let id = title == "Settings" ? "sidebar-settings-button" : "drawer-nav-\(title.lowercased())"
+            let row = app.buttons[id]
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "Missing sidebar row: \(title)")
+            row.tap()
             return
         }
         let sidebarItem = findSidebarSection(title, in: app, timeout: 10)
@@ -45,7 +48,7 @@ final class NavigationTests: XCTestCase {
         sidebarItem.tap()
     }
 
-    @MainActor func testNativeTabsAndWorkspace() {
+    @MainActor func testAlphaSidebarAndWorkspace() {
         let app = XCUIApplication()
         app.launch()
 
@@ -57,9 +60,9 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Image to 3D"].exists)
         XCTAssertFalse(app.staticTexts["Connection lost. Desktop work may still be running."].exists)
 
-        let tabs = app.tabBars.firstMatch
-        if tabs.exists {
-            let drawerBtn = app.buttons["sidebar-drawer-button"]
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        let drawerBtn = app.buttons["sidebar-drawer-button"]
+        if drawerBtn.exists {
             XCTAssertTrue(drawerBtn.waitForExistence(timeout: 5), "Missing left sidebar button on iPhone")
             drawerBtn.tap()
             let drawer = app.otherElements["sidebar-drawer"]
@@ -67,6 +70,8 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(app.buttons["sidebar-new-button"].waitForExistence(timeout: 5), "Missing New button in sidebar")
             XCTAssertTrue(app.buttons["sidebar-search-button"].exists, "Missing Search button in sidebar")
             XCTAssertTrue(app.buttons["sidebar-settings-button"].exists, "Missing Settings button in sidebar")
+            XCTAssertTrue(app.buttons["drawer-upload-library"].exists)
+            XCTAssertFalse(app.buttons["drawer-nav-capture"].exists)
             let sidebarShot = XCTAttachment(screenshot: app.screenshot())
             sidebarShot.name = "Native-Sidebar-\(UIDevice.current.systemVersion)"
             sidebarShot.lifetime = .keepAlways
@@ -76,12 +81,8 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(drawerWorkspace.waitForExistence(timeout: 5), "Missing Workspace row in drawer")
             drawerWorkspace.tap()
 
-            for title in ["Workspace", "Capture", "Projects", "Activity", "Settings"] {
-                XCTAssertTrue(tabs.buttons[title].exists, "Missing native tab: \(title)")
-            }
-            for title in ["Workspace", "Projects", "Activity", "Settings", "Workspace"] {
-                tabs.buttons[title].tap()
-                XCTAssertTrue(tabs.buttons[title].isSelected)
+            for title in ["Projects", "Activity", "Settings", "Workspace"] {
+                navigateToSection(title, in: app)
                 let attachment = XCTAttachment(screenshot: app.screenshot())
                 attachment.name = "Native-\(title)-\(UIDevice.current.systemVersion)"
                 attachment.lifetime = .keepAlways
@@ -89,7 +90,7 @@ final class NavigationTests: XCTestCase {
             }
         } else {
             XCTAssertTrue(app.descendants(matching: .any)["adaptive-split-shell"].firstMatch.exists)
-            for title in ["Workspace", "Capture", "Projects", "Activity", "Settings"] {
+            for title in ["Workspace", "Projects", "Activity", "Settings"] {
                 XCTAssertTrue(findSidebarSection(title, in: app, timeout: 5).exists, "Missing sidebar item: \(title)")
             }
             for title in ["Projects", "Activity", "Settings", "Workspace"] {
@@ -182,7 +183,7 @@ final class NavigationTests: XCTestCase {
         let camera = app.buttons["add-input-camera"]
         let access = app.buttons["request-recent-photo-access"]
         XCTAssertTrue(photos.waitForExistence(timeout: 5))
-        XCTAssertTrue(camera.exists)
+        XCTAssertFalse(camera.exists)
         XCTAssertTrue(app.staticTexts["Files"].exists)
         XCTAssertFalse(app.buttons["recent-photo-1"].exists)
 
@@ -193,7 +194,6 @@ final class NavigationTests: XCTestCase {
         agreement.buttons["Not now"].tap()
         XCTAssertFalse(agreement.exists)
         XCTAssertTrue(photos.isHittable)
-        XCTAssertTrue(camera.isHittable)
         XCTAssertFalse(app.buttons["recent-photo-1"].exists)
         XCTAssertFalse(app.buttons["add-recent-photos"].exists)
 
@@ -311,8 +311,7 @@ final class NavigationTests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(waitForShell(in: app))
-        let tabs = app.tabBars.firstMatch
-        guard tabs.exists else { return }
+        guard app.buttons["sidebar-drawer-button"].exists else { return }
 
         let drawerBtn = app.buttons["sidebar-drawer-button"]
         XCTAssertTrue(drawerBtn.waitForExistence(timeout: 10), "Missing left sidebar button on iPhone")
@@ -412,38 +411,19 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(app.otherElements["generation-mini-player"].waitForExistence(timeout: 2), "Mini-player should hide after clearing queue")
     }
 
-    @MainActor func testCaptureStagesBeforeSendingAndCanDiscard() {
+    @MainActor func testReconnectOptOutRequiresCheckboxAndConfirmation() {
         let app = XCUIApplication()
-        app.launchArguments.append("-capture-fixture")
+        app.launchArguments.append("-reconnect-verification-fixture")
         app.launch()
 
-        navigateToSection("Capture", in: app)
-
-        XCTAssertTrue(app.buttons["capture-auto-toggle"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Auto: OFF"].waitForExistence(timeout: 5), "Auto-shutter should default OFF")
-
-        let sendBtn = app.buttons["capture-send-button"]
-        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5), "Missing Send staged photos button")
-
-        let captureShot = XCTAttachment(screenshot: app.screenshot())
-        captureShot.name = "Capture-Staged-\(UIDevice.current.systemVersion)"
-        captureShot.lifetime = .keepAlways
-        add(captureShot)
-
-        let reviewBtn = app.buttons["capture-review-button"]
-        XCTAssertTrue(reviewBtn.exists, "Missing Review staged photos button")
-        reviewBtn.tap()
-
-        let discardAllBtn = app.buttons["capture-discard-all-button"]
-        XCTAssertTrue(discardAllBtn.waitForExistence(timeout: 5), "Missing Discard All button in review sheet")
-
-        let reviewShot = XCTAttachment(screenshot: app.screenshot())
-        reviewShot.name = "Capture-Review-Sheet-\(UIDevice.current.systemVersion)"
-        reviewShot.lifetime = .keepAlways
-        add(reviewShot)
-
-        discardAllBtn.tap()
-        XCTAssertFalse(app.buttons["capture-send-button"].waitForExistence(timeout: 3), "Send button should disappear after discarding staged photos")
+        XCTAssertTrue(app.buttons["verify-reconnection"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["confirm-reconnect-security-opt-out"].exists)
+        XCTAssertFalse(app.buttons["pairing-status-pill"].exists)
+        app.buttons["reconnect-security-opt-out"].tap()
+        let confirmation = app.buttons["confirm-reconnect-security-opt-out"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmation.isHittable)
+        XCTAssertFalse(app.buttons["pairing-status-pill"].exists)
     }
 
     @MainActor func testPairingConfirmationHeroCard() {

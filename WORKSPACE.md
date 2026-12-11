@@ -8,7 +8,8 @@ Workspace and current-client upload commands require direct HTTPS or WebRTC, nev
 
 UI parity: Home connection → project/mode/stage → prompt/ordered inputs → capture/import → settings → current job/next actions. Transfers retains activity. SwiftUI NavigationStack/List/sheets and system TabView; Compose Material controls; PWA extends existing tokens/cards/buttons. Mask strokes reuse desktop canvas/history. Result/export actions come from desktop capability/state. Export saved on desktop and desktop slicer launch are distinct; neither means physical printing. Large meshes are not automatically transferred.
 
-Verify real desktop staging/ack/conflict, text/image/batch stages, reconnect, actual jobs, exact transfers, results and exports on all clients. Builds do not prove device/cellular acceptance. Unsigned iOS artifacts require signing/provisioning. See root task2026-10-25-companion-authoritative-workspace for evidence and remaining gaps.
+Verify real desktop staging/ack/conflict, text/image/batch stages, reconnect, actual jobs, exact transfers, results and exports on all clients. Builds do not prove device/cellular acceptance. Unsigned iOS artifacts require signing/provisioning. See root task2026-10-25-companion-authoritative-workspace for evidence and remaining gaps.
+
 
 ## Implemented behavior and limits (25 October)
 - Desktop stage owners publish real DropZone, SegmentView, MultiImageInput, BatchReviewWorkspace and result state. Active-stage arbitration prevents a background component replacing an open batch review. Hidden batch changes invalidate the revision too.
@@ -18,7 +19,8 @@ Verify real desktop staging/ack/conflict, text/image/batch stages, reconnect, ac
 - Native and web transfer controls share one pause gate. Pause/cancel stop between chunks; final delivery verification is protected. Cancel all preserves delivered/committing files. PNG/JPEG/WebP imports preserve original bytes; unsupported picker formats retain the existing JPEG conversion fallback.
 - Current-client heartbeat, workspace, uploads and downloads require direct transport. Historical encrypted relay RPC remains in compatibility source; never use it as a fallback for these workflows. Nostr discovery and STUN are existing connection-setup dependencies, so this is not a zero-infrastructure claim.
 
-Outstanding acceptance: physical iOS/Android save pickers and transfer controls, real desktop text/image/batch generation and post-processing/export with phones, multi-device/cellular interruption/recovery, native visual comparison, signed/installable iOS distribution. Desktop has no independent remote XYZ-sizing/mesh-inspection editor; current supported export units/repair/auto-level and regeneration options are exposed instead. Do not advertise those missing tools or mark device acceptance complete from builds or fixtures.
+Outstanding acceptance: physical iOS/Android save pickers and transfer controls, real desktop text/image/batch generation and post-processing/export with phones, multi-device/cellular interruption/recovery, native visual comparison, signed/installable iOS distribution. Desktop has no independent remote XYZ-sizing/mesh-inspection editor; current supported export units/repair/auto-level and regeneration options are exposed instead. Do not advertise those missing tools or mark device acceptance complete from builds or fixtures.
+
 
 
 ## Test distribution / workspace hierarchy (26 October)
@@ -40,3 +42,11 @@ Remaining acceptance: paired physical iOS/Android workflow and cellular interrup
 - Input stage uses desktop-scale 72-point/pixel thumbnails within the composer, alongside the prompt and capture/next-action controls. Received photos remain separate until desktop staging; existing workspace revisions and action guards remain authoritative.
 - iOS uses the system TabView, iOS 17 minimum and a 26 SDK build; Settings reads the actual bundle version and build number. The published 2026102601 test IPA is unsigned. The populated screenshot uses a debug-only synthetic workspace, not a live paired session. Test iOS 27 glass interaction and real paired workflows on a physical device; screenshots do not establish animation quality.
 - Keep SwiftUI, Compose and PWA input-stage layouts coordinated. Only expose actions present in desktop workspace state; desktop currently reports the staged DropZone inputs as selected and does not expose its transient thumbnail selection as a remote action.
+
+## iOS Companion alpha
+
+The alpha uses the sidebar for navigation. Add Input imports existing photos or files into the workspace. The camera viewfinder and scan configuration are removed from the alpha UI. The camera permission is used by the pairing QR reader.
+
+Upload to Library in the sidebar uses the verified transfer queue with a dedicated Library destination. The desktop saves these images as mobile-sourced media without staging them. The updated desktop Library offers All and Mobile. The alpha requires the updated desktop for Library uploads.
+
+Reconnect verification is enabled by default for saved desktop pairings. A 15-minute background or connection expiry requires Face ID, Touch ID, or device passcode before reconnecting. The red opt-out requires one device verification and applies to subsequent sessions. Settings can re-enable verification.

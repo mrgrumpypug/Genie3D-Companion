@@ -456,7 +456,8 @@ public enum RemotePairingClient {
         data: Data,
         name: String,
         uploadId: String = UUID().uuidString,
-        metadata: UploadImageMetadata? = nil
+        metadata: UploadImageMetadata? = nil,
+        saveToLibrary: Bool = false
     ) async throws -> String {
         if let record = peerRecord() {
             guard !data.isEmpty, data.count <= 32 * 1024 * 1024 else {
@@ -469,6 +470,7 @@ public enum RemotePairingClient {
                 "bytes": data.base64EncodedString(),
                 "name": name
             ]
+            if saveToLibrary { requestPayload["destination"] = "library" }
             if let metadata {
                 requestPayload["metadata"] = metadata.dictionaryRepresentation()
             }
@@ -482,6 +484,7 @@ public enum RemotePairingClient {
         guard !data.isEmpty, data.count <= 32 * 1024 * 1024 else {
             throw error("Image must be at most 32 MiB.")
         }
+        guard !saveToLibrary else { throw error("Pair with the current Genie3D desktop to upload to the Library.") }
         let transfer = UUID().uuidString
         let digest = Data(SHA256.hash(data: data)).base64EncodedString()
         let inferredMime = inferImageMimeType(data: data, filename: name)

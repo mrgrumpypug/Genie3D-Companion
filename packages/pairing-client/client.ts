@@ -27,6 +27,7 @@ export interface UploadImageMetadata {
 }
 export interface UploadOptions extends UploadImageMetadata {
   directOnly?: boolean;
+  destination?: 'library';
   transferId?: string;
   signal?: AbortSignal;
   waitUntilReady?: () => Promise<void>;
@@ -641,6 +642,8 @@ async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<
 
 export async function uploadRemote(device: RemoteDevice, file: File, progress?: (percent: number) => void, options: UploadOptions = {}): Promise<{ transfer: string }> {
   const { signal } = options;
+  const saveToLibrary = options.destination === 'library';
+  const directOnly = saveToLibrary || options.directOnly === true;
   signal?.throwIfAborted();
   if (!file.size || file.size > MAX_IMAGE || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP image up to 32 MiB.');
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -653,7 +656,7 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
     await abortable(connectDataChannel(device).catch(() => null), signal);
   }
   const uploadMetadata = sanitizeUploadMetadata(options);
-  const begin = () => remoteCommand(device, { type: 'begin', directOnly: options.directOnly === true, transfer, name: file.name, mime: file.type, size: bytes.length, digest, ...uploadMetadata }, false, signal);
+  const begin = () => remoteCommand(device, { type: saveToLibrary ? 'begin_library' : 'begin', directOnly, transfer, name: file.name, mime: file.type, size: bytes.length, digest, ...uploadMetadata }, false, signal);
   let begun = false, committing = false;
   try {
     begun = true; // A lost begin response may still have allocated a receiver buffer.
@@ -684,7 +687,7 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
         const slice = bytes.subarray(offset, offset + chunkSize);
         const attemptedOffset = offset;
         try {
-          const res = await remoteCommand(device, { type: 'chunk', directOnly: options.directOnly === true, transfer, offset: attemptedOffset, bytes: toBase64(slice) }, false, signal);
+          const res = await remoteCommand(device, { type: 'chunk', directOnly, transfer, offset: attemptedOffset, bytes: toBase64(slice) }, false, signal);
           offset = Number.isInteger(res?.offset) && res.offset > attemptedOffset && res.offset <= bytes.length
             ? res.offset
             : Math.min(attemptedOffset + slice.length, bytes.length);
@@ -723,7 +726,7 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
     const finishDelays = [400, 1000];
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        receipt = await remoteCommand(device, { type: 'finish', directOnly: options.directOnly === true, transfer });
+        receipt = await remoteCommand(device, { type: 'finish', directOnly, transfer });
         break;
       } catch (error) {
         if (error instanceof Error && /already submitted/i.test(error.message)) {
@@ -747,7 +750,7 @@ export async function uploadRemote(device: RemoteDevice, file: File, progress?: 
     }
     if (begun && !committing && (signal?.aborted || !options.transferId)) {
       const open = activeSessions.get(device.deviceId)?.dc?.readyState === 'open';
-      await remoteCommand(device, { type: 'cancel_transfer', directOnly: options.directOnly === true, transfer }, !open, AbortSignal.timeout(2000)).catch(() => {});
+      await remoteCommand(device, { type: 'cancel_transfer', directOnly, transfer }, !open, AbortSignal.timeout(2000)).catch(() => {});
     }
     if (signal?.aborted) {
       closePooledRoom(device.deviceId);

@@ -134,6 +134,7 @@ public struct TransferQueueItem: Identifiable, Sendable {
     public var errorMessage: String?
     public let metadata: CapturedFrameMetadata?
     public let uploadMetadata: UploadImageMetadata?
+    public let saveToLibrary: Bool
 
     public init(
         id: String = UUID().uuidString,
@@ -144,7 +145,8 @@ public struct TransferQueueItem: Identifiable, Sendable {
         progress: Double = 0.0,
         errorMessage: String? = nil,
         metadata: CapturedFrameMetadata? = nil,
-        uploadMetadata: UploadImageMetadata? = nil
+        uploadMetadata: UploadImageMetadata? = nil,
+        saveToLibrary: Bool = false
     ) {
         self.id = id
         self.localFileURL = localFileURL
@@ -155,5 +157,6 @@ public struct TransferQueueItem: Identifiable, Sendable {
         self.errorMessage = errorMessage
         self.metadata = metadata
         self.uploadMetadata = uploadMetadata
+        self.saveToLibrary = saveToLibrary
     }
 }

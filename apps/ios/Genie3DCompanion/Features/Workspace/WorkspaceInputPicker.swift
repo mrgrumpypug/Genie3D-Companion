@@ -3,7 +3,6 @@ import SwiftUI
 
 enum WorkspaceInputSource {
     case photos
-    case camera
     case files
     case desktopMedia
     case recentPhotos([String])
@@ -34,7 +33,6 @@ enum WorkspaceInputSource {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 8) {
                         sourceTile("Photos", icon: "photo.on.rectangle", source: .photos, id: "add-input-photos")
-                        sourceTile("Camera", icon: "camera", source: .camera, id: "add-input-camera")
 
                         ForEach(Array(recentPhotos.enumerated()), id: \.element.localIdentifier) { index, asset in
                             recentPhotoTile(asset, position: index + 1)

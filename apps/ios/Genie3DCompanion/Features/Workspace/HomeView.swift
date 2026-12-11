@@ -995,8 +995,6 @@ import UniformTypeIdentifiers
         switch source {
         case .photos:
             showPhotoPicker = true
-        case .camera:
-            selectedTab = 1
         case .files:
             showFileImporter = true
         case .desktopMedia:

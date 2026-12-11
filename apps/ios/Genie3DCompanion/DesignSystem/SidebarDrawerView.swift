@@ -7,6 +7,7 @@ import SwiftUI
     @Binding var selectedTab: Int
     let onClose: () -> Void
     let onOpenPairing: () -> Void
+    let onUploadToLibrary: () -> Void
     let onOpenMediaLibrary: (() -> Void)?
 
     @AppStorage("genie.pinned_project_ids") private var pinnedIdsRaw: String = ""
@@ -26,11 +27,13 @@ import SwiftUI
         selectedTab: Binding<Int>,
         onClose: @escaping () -> Void,
         onOpenPairing: @escaping () -> Void,
+        onUploadToLibrary: @escaping () -> Void = {},
         onOpenMediaLibrary: (() -> Void)? = nil
     ) {
         _selectedTab = selectedTab
         self.onClose = onClose
         self.onOpenPairing = onOpenPairing
+        self.onUploadToLibrary = onUploadToLibrary
         self.onOpenMediaLibrary = onOpenMediaLibrary
     }
 
@@ -153,13 +156,15 @@ import SwiftUI
                             onClose()
                         }
 
-                        quickNavRow(
-                            title: "Capture",
-                            systemImage: "viewfinder",
-                            active: selectedTab == CompanionSection.capture.rawValue,
-                            identifier: "drawer-nav-capture"
-                        ) {
-                            selectedTab = CompanionSection.capture.rawValue
+                        quickNavRow(title: "Upload to Library", systemImage: "square.and.arrow.up", active: false, identifier: "drawer-upload-library", action: onUploadToLibrary)
+
+                        quickNavRow(title: "Projects", systemImage: "folder", active: selectedTab == CompanionSection.projects.rawValue, identifier: "drawer-nav-projects") {
+                            selectedTab = CompanionSection.projects.rawValue
+                            onClose()
+                        }
+
+                        quickNavRow(title: "Activity", systemImage: "waveform.path", active: selectedTab == CompanionSection.activity.rawValue, identifier: "drawer-nav-activity") {
+                            selectedTab = CompanionSection.activity.rawValue
                             onClose()
                         }
                     }

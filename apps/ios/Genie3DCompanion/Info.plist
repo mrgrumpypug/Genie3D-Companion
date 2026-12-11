@@ -27,7 +27,7 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSCameraUsageDescription</key>
-    <string>Genie3D requires camera access for ARKit tracking and multi-angle 3D photogrammetry scanning.</string>
+    <string>Scan the pairing QR code shown on your computer.</string>
     <key>NSFaceIDUsageDescription</key>
     <string>Use Face ID to unlock Genie3D Companion.</string>
     <key>NSLocalNetworkUsageDescription</key>

@@ -136,6 +136,11 @@ public struct TransfersView: View {
                                     Text(item.filename)
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(GenieTokens.Colors.textPrimary)
+                                    if item.saveToLibrary {
+                                        Text(item.status == .uploadedAndVerified ? "Saved to Library" : "Media Library")
+                                            .font(.caption)
+                                            .foregroundStyle(GenieTokens.Colors.textSecondary)
+                                    }
 
                                     if let error = item.errorMessage {
                                         Text(error)

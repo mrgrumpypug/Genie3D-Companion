@@ -1,8 +1,8 @@
+import PhotosUI
 import SwiftUI
 
 public enum CompanionSection: Int, CaseIterable, Identifiable {
     case workspace = 0
-    case capture = 1
     case projects = 2
     case activity = 3
     case settings = 4
@@ -12,7 +12,6 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
     public var title: String {
         switch self {
         case .workspace: return "Workspace"
-        case .capture: return "Capture"
         case .projects: return "Projects"
         case .activity: return "Activity"
         case .settings: return "Settings"
@@ -22,7 +21,6 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
     public var systemImage: String {
         switch self {
         case .workspace: return "square.grid.2x2"
-        case .capture: return "camera.fill"
         case .projects: return "folder.fill"
         case .activity: return "waveform.path"
         case .settings: return "gearshape.fill"
@@ -39,6 +37,10 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var isSidebarOpen: Bool = false
     @State private var showPairingSheet: Bool = false
+    @State private var showLibraryPicker = false
+    @State private var libraryPhotos: [PhotosPickerItem] = []
+    @State private var libraryImportError: String?
+    @State private var importingLibraryPhotos = false
 
     public init() {}
 
@@ -54,6 +56,20 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
         .sheet(isPresented: $showPairingSheet) {
             PairingSheetView()
         }
+        .photosPicker(isPresented: $showLibraryPicker, selection: $libraryPhotos, maxSelectionCount: 20, matching: .images)
+        .onChange(of: libraryPhotos) { _, photos in
+            guard !photos.isEmpty else { return }
+            libraryPhotos = []
+            Task { await queueLibraryPhotos(photos) }
+        }
+        .alert("Upload to Library", isPresented: Binding(
+            get: { libraryImportError != nil },
+            set: { if !$0 { libraryImportError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(libraryImportError ?? "")
+        }
         .task {
             while !Task.isCancelled {
                 await DesktopWorkspaceModel.shared.refresh()
@@ -64,50 +80,10 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
 
     private var compactTabShell: some View {
         ZStack(alignment: .leading) {
-            TabView(selection: $selectedTab) {
-                HomeView(
-                    selectedTab: $selectedTab,
-                    onOpenSidebar: { openSidebar() },
-                    onOpenPairing: { showPairingSheet = true }
-                )
+            compactDestination
                 .safeAreaInset(edge: .bottom) {
-                    miniPlayerInset
+                    if selectedTab != CompanionSection.activity.rawValue { miniPlayerInset }
                 }
-                .tabItem {
-                    Label(CompanionSection.workspace.title, systemImage: CompanionSection.workspace.systemImage)
-                }
-                .tag(CompanionSection.workspace.rawValue)
-
-                CaptureView()
-                    .tabItem {
-                        Label(CompanionSection.capture.title, systemImage: CompanionSection.capture.systemImage)
-                    }
-                    .tag(CompanionSection.capture.rawValue)
-
-                ProjectsView(selectedTab: $selectedTab, scope: $projectsScope)
-                    .safeAreaInset(edge: .bottom) {
-                        miniPlayerInset
-                    }
-                    .tabItem {
-                        Label(CompanionSection.projects.title, systemImage: CompanionSection.projects.systemImage)
-                    }
-                    .tag(CompanionSection.projects.rawValue)
-
-                TransfersView(selectedTab: $selectedTab)
-                    .tabItem {
-                        Label(CompanionSection.activity.title, systemImage: CompanionSection.activity.systemImage)
-                    }
-                    .tag(CompanionSection.activity.rawValue)
-
-                SettingsView()
-                    .safeAreaInset(edge: .bottom) {
-                        miniPlayerInset
-                    }
-                    .tabItem {
-                        Label(CompanionSection.settings.title, systemImage: CompanionSection.settings.systemImage)
-                    }
-                    .tag(CompanionSection.settings.rawValue)
-            }
             .blur(radius: isSidebarOpen ? 26 : 0)
             .scaleEffect(isSidebarOpen ? 0.97 : 1.0)
             .animation(.spring(response: 0.28, dampingFraction: 0.88), value: isSidebarOpen)
@@ -118,6 +94,7 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
                     selectedTab: $selectedTab,
                     onClose: { closeSidebar() },
                     onOpenPairing: { showPairingSheet = true },
+                    onUploadToLibrary: beginLibraryUpload,
                     onOpenMediaLibrary: {
                         projectsScope = .media
                         selectedTab = CompanionSection.projects.rawValue
@@ -138,6 +115,73 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
                     }
                 }
         )
+    }
+
+    @ViewBuilder private var compactDestination: some View {
+        switch CompanionSection(rawValue: selectedTab) ?? .workspace {
+        case .workspace:
+            HomeView(selectedTab: $selectedTab, onOpenSidebar: openSidebar, onOpenPairing: { showPairingSheet = true })
+        case .projects:
+            ProjectsView(selectedTab: $selectedTab, scope: $projectsScope)
+                .safeAreaInset(edge: .top) { sidebarButton }
+        case .activity:
+            TransfersView(selectedTab: $selectedTab)
+                .safeAreaInset(edge: .top) { sidebarButton }
+        case .settings:
+            SettingsView()
+                .safeAreaInset(edge: .top) { sidebarButton }
+        }
+    }
+
+    private var sidebarButton: some View {
+        HStack {
+            Button(action: openSidebar) {
+                Image(systemName: "sidebar.left")
+                    .frame(width: 44, height: 44)
+            }
+            .genieGlassButton()
+            .accessibilityLabel("Open sidebar")
+            .accessibilityIdentifier("sidebar-drawer-button")
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func beginLibraryUpload() {
+        closeSidebar()
+        guard networkService.currentDesktop?.remote == true else {
+            showPairingSheet = true
+            return
+        }
+        guard !importingLibraryPhotos else { return }
+        showLibraryPicker = true
+    }
+
+    private func queueLibraryPhotos(_ photos: [PhotosPickerItem]) async {
+        importingLibraryPhotos = true
+        defer { importingLibraryPhotos = false }
+        selectedTab = CompanionSection.activity.rawValue
+        var remaining = max(0, 20 - networkService.uploadQueue.count)
+        for photo in photos {
+            guard remaining > 0 else {
+                libraryImportError = "The queue supports up to 20 photos."
+                break
+            }
+            do {
+                guard let data = try await photo.loadTransferable(type: Data.self) else {
+                    libraryImportError = "A selected photo could not be opened."
+                    continue
+                }
+                let prepared = try CompanionPhotoImport.prepare(data)
+                networkService.enqueuePhoto(
+                    fileURL: prepared.url, filename: prepared.name, metadata: nil,
+                    uploadMetadata: prepared.uploadMetadata, saveToLibrary: true
+                )
+                remaining -= 1
+            } catch {
+                libraryImportError = error.localizedDescription
+            }
+        }
     }
 
     private func openSidebar() {
@@ -173,6 +217,10 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
                                 .frame(minHeight: GenieTokens.Layout.minTouchTarget)
                                 .accessibilityIdentifier("nav-\(section.title.lowercased())")
                         }
+                        Button(action: beginLibraryUpload) {
+                            Label("Upload to Library", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier("drawer-upload-library")
                     }
 
                     if !workspaceModel.projects.isEmpty {
@@ -242,8 +290,6 @@ public enum CompanionSection: Int, CaseIterable, Identifiable {
                         onOpenSidebar: nil,
                         onOpenPairing: { showPairingSheet = true }
                     )
-                case .capture:
-                    CaptureView()
                 case .projects:
                     ProjectsView(selectedTab: $selectedTab, scope: $projectsScope)
                 case .activity:

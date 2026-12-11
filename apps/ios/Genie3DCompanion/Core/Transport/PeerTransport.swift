@@ -6,6 +6,8 @@ import WebKit
     static let shared = PeerTransport()
     private var webView: WKWebView!
     private var ready = false
+    private var locked = true
+    private var lockRevision = 0
     private var startupError: String?
     private var httpsTasks: [String: Task<Void, Never>] = [:]
     private var previewStreams: [String: Data] = [:]
@@ -53,7 +55,7 @@ import WebKit
             httpsTasks.removeValue(forKey: id)?.cancel()
         }
         if value["type"] as? String == "https", let id = value["id"] as? String {
-            guard httpsTasks.count < 16, httpsTasks[id] == nil else { return }
+            guard !locked, httpsTasks.count < 16, httpsTasks[id] == nil else { return }
             httpsTasks[id] = Task { @MainActor in
                 var result: [String: Any] = [:]
                 var failure = ""
@@ -89,13 +91,31 @@ import WebKit
         previewStreams.removeValue(forKey: streamId)
     }
 
+    func setLocked(_ value: Bool) {
+        guard locked != value else { return }
+        locked = value
+        lockRevision += 1
+        if value {
+            for task in httpsTasks.values { task.cancel() }
+            httpsTasks.removeAll()
+            previewStreams.removeAll()
+            if ready {
+                webView.evaluateJavaScript("window.geniePeer.execute({action: 'lock'})", completionHandler: nil)
+            }
+        }
+    }
+
     func execute(_ request: [String: Any]) async throws -> [String: Any] {
+        let revision = lockRevision
         for _ in 0..<100 {
             if ready { break }
             if let failure = startupError {
                 throw NSError(domain: "GeniePeer", code: 1, userInfo: [NSLocalizedDescriptionKey: failure])
             }
             try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        guard (!locked && revision == lockRevision) || request["action"] as? String == "forget" else {
+            throw NSError(domain: "GeniePeer", code: 4, userInfo: [NSLocalizedDescriptionKey: "Verify your device to reconnect."])
         }
         guard ready else {
             throw NSError(domain: "GeniePeer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Peer engine did not start. Retry or reopen Companion."])

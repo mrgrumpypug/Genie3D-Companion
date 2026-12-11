@@ -8,7 +8,6 @@ public struct SettingsView: View {
 
     @State private var showAdvanced = false
     @State private var showDeviceLock = false
-    @State private var showScanSettings = false
     @State private var showAbout = false
     @State private var showScanner = false
     @State private var scannedCode: String?
@@ -34,22 +33,15 @@ public struct SettingsView: View {
                         DisclosureGroup(isExpanded: $showDeviceLock) {
                             if deviceLock.enabled {
                                 Button("Lock now") { deviceLock.lock() }
-                                Button("Turn off device lock") { deviceLock.turnOff() }
                             } else {
-                                Button("Set up device lock") { Task { await deviceLock.verify() } }
+                                Button("Enable reconnect verification") { Task { await deviceLock.verify() } }
                                     .disabled(deviceLock.authenticating)
                             }
                             if let feedback = deviceLock.feedback {
                                 Text(feedback).font(.footnote)
                             }
                         } label: {
-                            LabeledContent("Device lock", value: deviceLock.enabled ? "On" : "Off")
-                        }
-
-                        DisclosureGroup("Scan configuration", isExpanded: $showScanSettings) {
-                            LabeledContent("Motion shutter threshold", value: "15 cm / 12°")
-                            LabeledContent("Max velocity", value: "0.4 m/s")
-                            LabeledContent("Tracking system", value: "ARKit 6 WorldTracking")
+                            LabeledContent("Reconnect verification", value: deviceLock.enabled ? "On" : "Off")
                         }
 
                         DisclosureGroup(isExpanded: $showAdvanced) {

@@ -11,6 +11,12 @@ public final class NetworkService: ObservableObject {
     @Published public var currentDesktop: PairedDesktop?
     @Published public var uploadQueue: [TransferQueueItem] = []
     @Published public var isQueuePaused: Bool = false
+    @Published private(set) var needsReconnectVerification = false
+
+    private var desktopConnectionAuthorized = false
+    private var expireDisconnectedSession = true
+    private var lastDesktopContact = Date.now
+    private var authorizationRevision = 0
 
     @Published public var generationMessage = ""
     @Published public var generationProgress = 0.0
@@ -32,7 +38,6 @@ public final class NetworkService: ObservableObject {
     private let monitorQueue = DispatchQueue(label: "com.genie3d.network.monitor")
     private var isNetworkReachable = true
     private var lastInterfaceSignature = ""
-    private var lifecycleObservers: [NSObjectProtocol] = []
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -40,7 +45,6 @@ public final class NetworkService: ObservableObject {
         config.timeoutIntervalForResource = 300.0
         self.urlSession = URLSession(configuration: config)
         setupPathMonitor()
-        setupLifecycleObservers()
         loadSavedDesktop()
         Task { @MainActor in
             PeerTransport.shared.onPush = { topic, data in
@@ -51,9 +55,6 @@ public final class NetworkService: ObservableObject {
 
     deinit {
         pathMonitor.cancel()
-        for observer in lifecycleObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
     }
 
     private func setupPathMonitor() {
@@ -95,26 +96,26 @@ public final class NetworkService: ObservableObject {
         return "other"
     }
 
-    private func setupLifecycleObservers() {
-        let foreground = NotificationCenter.default.addObserver(
-            forName: UIApplication.willEnterForegroundNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.handleAppBecameActive()
+    @MainActor func authorizeDesktopConnection(_ allowed: Bool, expires: Bool) {
+        expireDisconnectedSession = expires
+        if allowed {
+            if !desktopConnectionAuthorized { lastDesktopContact = .now }
+            desktopConnectionAuthorized = true
+            needsReconnectVerification = false
+            PeerTransport.shared.setLocked(false)
+        } else {
+            desktopConnectionAuthorized = false
+            authorizationRevision += 1
+            stopHeartbeat()
+            activeLocalUploadTask?.cancel()
+            if currentDesktop != nil { connectionState = .pairedOffline }
+            updateRoute()
+            PeerTransport.shared.setLocked(true)
         }
-        let active = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.handleAppBecameActive()
-        }
-        lifecycleObservers = [foreground, active]
     }
 
     public func handleAppBecameActive() {
-        guard currentDesktop != nil else { return }
+        guard desktopConnectionAuthorized, currentDesktop != nil else { return }
         offlineAttemptCount = 0
         nextReconnectAt = .distantPast
         if !connectionState.isConnected {
@@ -123,7 +124,7 @@ public final class NetworkService: ObservableObject {
             // Immediate probe after iOS suspension to catch dropped sockets early.
             checkHeartbeat { [weak self] alive in
                 DispatchQueue.main.async {
-                    guard let self, self.currentDesktop != nil else { return }
+                    guard let self, self.desktopConnectionAuthorized, self.currentDesktop != nil else { return }
                     if !alive {
                         self.connectionState = .reconnecting
                         self.updateRoute()
@@ -144,11 +145,11 @@ public final class NetworkService: ObservableObject {
             self.currentDesktop = desktop
             self.connectionState = .pairedOffline
             self.updateRoute()
-            startReconnection()
         }
     }
 
     public func saveDesktop(_ desktop: PairedDesktop) {
+        lastDesktopContact = .now
         self.currentDesktop = desktop
         if let encoded = try? JSONEncoder().encode(desktop) {
             UserDefaults.standard.set(encoded, forKey: "saved_desktop")
@@ -187,6 +188,7 @@ public final class NetworkService: ObservableObject {
     }
 
     public func startReconnection() {
+        guard desktopConnectionAuthorized else { return }
         guard let desktop = currentDesktop else {
             connectionState = .unpaired
             connectionRoute = .offline
@@ -202,7 +204,7 @@ public final class NetworkService: ObservableObject {
 
         checkHeartbeat { [weak self] isAlive in
             DispatchQueue.main.async {
-                guard let self, self.currentDesktop?.deviceId == desktop.deviceId else { return }
+                guard let self, self.desktopConnectionAuthorized, self.currentDesktop?.deviceId == desktop.deviceId else { return }
                 if isAlive {
                     self.offlineAttemptCount = 0
                     self.nextReconnectAt = .distantPast
@@ -236,6 +238,17 @@ public final class NetworkService: ObservableObject {
                 completion(false)
                 return
             }
+            guard self.desktopConnectionAuthorized, self.currentDesktop != nil else {
+                completion(false)
+                return
+            }
+            if self.expireDisconnectedSession && CompanionReconnectSession.expired(since: self.lastDesktopContact) {
+                self.desktopConnectionAuthorized = false
+                self.needsReconnectVerification = true
+                completion(false)
+                return
+            }
+            let revision = self.authorizationRevision
             if self.currentDesktop?.remote == true {
                 self.heartbeatCompletions.append(completion)
                 guard !self.heartbeatChecking else { return }
@@ -243,14 +256,16 @@ public final class NetworkService: ObservableObject {
                 Task {
                     let result = await RemotePairingClient.heartbeatWithTelemetry()
                     await MainActor.run {
-                        if let tel = result.telemetry {
+                        let authorized = self.desktopConnectionAuthorized && revision == self.authorizationRevision
+                        if authorized && result.alive { self.lastDesktopContact = .now }
+                        if authorized, let tel = result.telemetry {
                             RemoteTelemetryStore.shared.ingestRawDictionary(tel, rttMs: result.rttMs)
                         }
                         self.heartbeatChecking = false
                         let completions = self.heartbeatCompletions
                         self.heartbeatCompletions.removeAll()
                         for callback in completions {
-                            callback(result.alive)
+                            callback(authorized && result.alive)
                         }
                     }
                 }
@@ -267,17 +282,19 @@ public final class NetworkService: ObservableObject {
             request.setValue("Bearer \(desktop.token)", forHTTPHeaderField: "Authorization")
 
             self.urlSession.dataTask(with: request) { data, response, _ in
-                if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 {
-                    if let data,
-                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let tel = obj["telemetry"] as? [String: Any] {
-                        Task { @MainActor in
-                            RemoteTelemetryStore.shared.ingestRawDictionary(tel)
+                DispatchQueue.main.async {
+                    guard self.desktopConnectionAuthorized && revision == self.authorizationRevision else {
+                        completion(false)
+                        return
+                    }
+                    let alive = (response as? HTTPURLResponse)?.statusCode == 200
+                    if alive {
+                        self.lastDesktopContact = .now
+                        if let data, let telemetry = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                            Task { @MainActor in RemoteTelemetryStore.shared.ingestRawDictionary(telemetry) }
                         }
                     }
-                    completion(true)
-                } else {
-                    completion(false)
+                    completion(alive)
                 }
             }.resume()
         }
@@ -292,7 +309,7 @@ public final class NetworkService: ObservableObject {
     private func startHeartbeat() {
         stopHeartbeat()
         DispatchQueue.main.async {
-            guard self.currentDesktop != nil else { return }
+            guard self.desktopConnectionAuthorized, self.currentDesktop != nil else { return }
             self.heartbeatTimer?.invalidate()
             self.heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
                 guard let self else { return }
@@ -301,7 +318,7 @@ public final class NetworkService: ObservableObject {
                 }
                 self.checkHeartbeat { alive in
                     DispatchQueue.main.async {
-                        guard self.currentDesktop != nil else { return }
+                        guard self.desktopConnectionAuthorized, self.currentDesktop != nil else { return }
                         if !alive {
                             if self.connectionState.isConnected {
                                 self.connectionState = .reconnecting
@@ -440,7 +457,8 @@ public final class NetworkService: ObservableObject {
         fileURL: URL,
         filename: String,
         metadata: CapturedFrameMetadata?,
-        uploadMetadata: UploadImageMetadata? = nil
+        uploadMetadata: UploadImageMetadata? = nil,
+        saveToLibrary: Bool = false
     ) {
         guard let data = try? Data(contentsOf: fileURL) else { return }
         let digest = SHA256.hash(data: data)
@@ -456,7 +474,8 @@ public final class NetworkService: ObservableObject {
                 checksumSha256: sha256String,
                 status: initialStatus,
                 metadata: metadata,
-                uploadMetadata: uploadMetadata
+                uploadMetadata: uploadMetadata,
+                saveToLibrary: saveToLibrary
             )
             self.uploadQueue.append(item)
             if !self.isQueuePaused {
@@ -629,7 +648,7 @@ public final class NetworkService: ObservableObject {
     }
 
     public func processNextQueueItem() {
-        if isQueuePaused { return }
+        if isQueuePaused || !desktopConnectionAuthorized { return }
         if remoteUploadID != nil || activeLocalUploadID != nil { return }
         guard connectionState.isConnected,
               let desktop = currentDesktop,
@@ -661,7 +680,8 @@ public final class NetworkService: ObservableObject {
                         data: bytes,
                         name: item.filename,
                         uploadId: item.id,
-                        metadata: item.uploadMetadata
+                        metadata: item.uploadMetadata,
+                        saveToLibrary: item.saveToLibrary
                     )
                 } catch {
                     failureError = error
@@ -677,7 +697,7 @@ public final class NetworkService: ObservableObject {
                         }
                         return
                     }
-                    if let transfer = completedTransfer {
+                    if let transfer = completedTransfer, !item.saveToLibrary {
                         self.verifiedTransfers[item.id] = transfer
                     }
                     if self.uploadQueue[i].status == .cancelled || self.uploadQueue[i].status == .paused {
@@ -688,7 +708,7 @@ public final class NetworkService: ObservableObject {
                         return
                     }
                     if let completedError {
-                        if Self.isTransientTransferError(completedError) {
+                        if !self.desktopConnectionAuthorized || Self.isTransientTransferError(completedError) {
                             self.uploadQueue[i].status = .waitingForConnection
                             self.uploadQueue[i].progress = 0
                             self.uploadQueue[i].errorMessage = nil
@@ -713,6 +733,13 @@ public final class NetworkService: ObservableObject {
                     }
                 }
             }
+            return
+        }
+
+        if item.saveToLibrary {
+            uploadQueue[index].status = .failed
+            uploadQueue[index].errorMessage = "Pair with the current Genie3D desktop to upload to the Library."
+            processNextQueueItem()
             return
         }
 

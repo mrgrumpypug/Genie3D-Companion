@@ -6,6 +6,14 @@ import simd
 @testable import Genie3DCompanion
 
 final class Genie3DCompanionTests: XCTestCase {
+    func testReconnectSessionExpiresAtFifteenMinutes() {
+        let now = Date(timeIntervalSinceReferenceDate: 1000)
+        XCTAssertFalse(CompanionReconnectSession.expired(since: now.addingTimeInterval(-899), now: now))
+        XCTAssertTrue(CompanionReconnectSession.expired(since: now.addingTimeInterval(-900), now: now))
+        XCTAssertTrue(CompanionReconnectSession.expired(since: now.addingTimeInterval(1), now: now))
+        XCTAssertTrue(CompanionReconnectSession.expired(since: nil, now: now))
+    }
+
     func testCaptureModeRawValues() {
         XCTAssertEqual(CaptureMode.manual.rawValue, "manual")
         XCTAssertEqual(CaptureMode.orbitScan.rawValue, "orbit_scan")

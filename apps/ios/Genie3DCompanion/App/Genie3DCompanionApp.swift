@@ -14,11 +14,6 @@ struct Genie3DCompanionApp: App {
                 NetworkService.shared.seedDebugQueueForUITests()
             }
         }
-        if args.contains("-capture-fixture") {
-            Task { @MainActor in
-                CaptureSessionModel.shared.seedDebugStagedFramesForUITests()
-            }
-        }
         #endif
     }
 
@@ -35,14 +30,27 @@ struct Genie3DCompanionApp: App {
                     GenieTokens.Colors.bgBase.ignoresSafeArea()
                 }
             }
+            .onReceive(NetworkService.shared.$needsReconnectVerification) { required in
+                if required { deviceLock.lock() }
+            }
             .environmentObject(deviceLock)
             .preferredColorScheme(.dark)
         }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .background { deviceLock.lock() }
-            if newPhase == .active {
-                NetworkService.shared.handleAppBecameActive()
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            let network = NetworkService.shared
+            if phase == .background { deviceLock.didEnterBackground() }
+            if phase == .active {
+                deviceLock.willEnterForeground(hasSavedComputer: network.currentDesktop != nil)
+                applyConnectionAuthorization()
             }
         }
+        .onChange(of: deviceLock.locked) { _, _ in applyConnectionAuthorization() }
+        .onChange(of: deviceLock.enabled) { _, _ in applyConnectionAuthorization() }
+    }
+
+    private func applyConnectionAuthorization() {
+        let network = NetworkService.shared
+        network.authorizeDesktopConnection(!deviceLock.locked, expires: deviceLock.enabled)
+        if !deviceLock.locked && scenePhase == .active { network.handleAppBecameActive() }
     }
 }
