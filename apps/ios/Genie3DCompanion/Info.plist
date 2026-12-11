@@ -31,7 +31,9 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Genie3D connects directly to your desktop workstation over your local Wi-Fi network.</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>Genie3D allows importing existing reference photos into 3D reconstruction projects.</string>
+    <string>Allow Genie3D to show recent photos in Add Input so you can choose references for your 3D projects.</string>
+    <key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+    <true/>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UISupportedInterfaceOrientations</key>
