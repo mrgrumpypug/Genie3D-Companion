@@ -251,6 +251,7 @@ enum WorkspaceInputSource {
             let pixelSize = size * displayScale
             let options = PHImageRequestOptions()
             options.resizeMode = .fast
+            options.isNetworkAccessAllowed = true
             request = PHImageManager.default().requestImage(
                 for: asset,
                 targetSize: CGSize(width: pixelSize, height: pixelSize),

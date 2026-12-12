@@ -47,8 +47,24 @@ public struct SettingsView: View {
                                     .menuActionDismissBehavior(.enabled)
                                 }
                             } label: {
-                                LabeledContent("Photo upload quality", value: uploadQualityMode.displayName)
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Photo upload quality")
+                                            .foregroundStyle(GenieTokens.Colors.textPrimary)
+                                        Text(uploadQualityMode.displayName)
+                                            .font(.subheadline)
+                                            .foregroundStyle(GenieTokens.Colors.textSecondary)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Image(systemName: "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(GenieTokens.Colors.textSecondary)
+                                        .accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                             .menuOrder(.fixed)
                             .accessibilityLabel("Photo upload quality")
                             .accessibilityValue(uploadQualityMode.displayName)
