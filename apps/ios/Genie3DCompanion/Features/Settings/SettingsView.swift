@@ -46,18 +46,24 @@ public struct SettingsView: View {
 
                         DisclosureGroup(isExpanded: $showAdvanced) {
                             Menu {
-                                ForEach(UploadQualityMode.allCases, id: \.rawValue) { mode in
-                                    Toggle(isOn: Binding(
-                                        get: { uploadQualityMode == mode },
-                                        set: { if $0 { uploadQualityRaw = mode.rawValue } }
-                                    )) {
+                                Picker("Photo upload quality", selection: $uploadQualityRaw) {
+                                    ForEach(UploadQualityMode.allCases, id: \.rawValue) { mode in
                                         Text(mode.displayName)
-                                        Text(mode.detailDescription)
+                                            .tag(mode.rawValue)
+                                            .accessibilityIdentifier("upload-quality-\(mode.rawValue)")
                                     }
-                                    .menuActionDismissBehavior(.enabled)
                                 }
                             } label: {
-                                LabeledContent("Photo upload quality", value: uploadQualityMode.displayName)
+                                HStack {
+                                    Text("Photo upload quality")
+                                    Spacer()
+                                    Text(uploadQualityMode.displayName)
+                                        .foregroundStyle(GenieTokens.Colors.textSecondary)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.caption)
+                                        .accessibilityHidden(true)
+                                }
+                                .contentShape(Rectangle())
                             }
                             .menuOrder(.fixed)
                             .accessibilityLabel("Photo upload quality")
