@@ -204,7 +204,7 @@ async function waitForCondition(predicate, timeoutMs = 10000, intervalMs = 50) {
   throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
 }
 
-test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch mask, compression + buried toggle, and cached Three.js 3D preview', async t => {
+test('PWA alpha: offline reload, sidebar, Options, photo uploads, touch mask and cached 3D preview', async t => {
   const pw = await loadPlaywright();
   assert.ok(pw, 'Playwright must be available in environment to verify built PWA UI.');
 
@@ -452,6 +452,12 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   assert.equal(await page.locator('.bottom-nav, [data-screen="capture"]').count(), 0);
   await page.getByRole('button', { name: 'Open sidebar' }).click();
   await page.getByRole('button', { name: 'Upload to Library' }).waitFor();
+  await page.getByRole('button', { name: 'Pin Sculpt Toy' }).click();
+  assert.equal(await page.getByRole('heading', { name: 'Pinned' }).isVisible(), true);
+  if (process.env.GENIE_ALPHA_SCREENSHOTS) {
+    await page.screenshot({ path: path.join(process.env.GENIE_ALPHA_SCREENSHOTS, 'pwa-sidebar.png'), animations: 'disabled' });
+  }
+  await page.getByRole('button', { name: 'Unpin Sculpt Toy' }).click();
   await page.getByRole('button', { name: 'Close sidebar' }).click();
   await page.click('#btn-omnibox-add');
   assert.equal(await page.locator('[data-add-choice="camera"]').count(), 0);
@@ -513,8 +519,9 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   await page.click('.generation-mini-summary');
   assert.equal(await page.isVisible('.generation-mini-queue'), true);
   assert.ok((await page.locator('#app-sidebar-hub .project-list-row').count()) >= 2);
-  await page.click('#app-sidebar-hub [data-hub-media-toggle="true"]');
-  assert.ok((await page.locator('#app-sidebar-hub .hub-media-row').count()) >= 1);
+  await page.getByRole('button', { name: 'Media Library', exact: true }).click();
+  await page.locator('#projects-tab-hub .hub-media-row').first().waitFor();
+  await page.locator('.alpha-nav-item[data-tab="home"]').click();
 
   // Verify NO quality toggle on Capture or Workspace bars; buried in Settings -> Advanced
   const visibleQualityOutsideSettings = await page.evaluate(() => {
@@ -577,7 +584,7 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   await page.getByRole('button', { name: 'Upload to Library' }).click();
   await (await libraryPicker).setFiles({ name: 'for-later.png', mimeType: 'image/png', buffer: Buffer.from(pngBuffer) });
   await waitForCondition(() => uploadBegins.some(upload => upload.type === 'begin_library'));
-  await page.getByText('Saved to Library', { exact: false }).waitFor();
+  await page.locator('#queue-list').getByText('Saved to Library', { exact: false }).waitFor();
 
   // Verify Three.js 3D Preview + IndexedDB cache reuse across reload + light-edit sync
   stage = 'Result';

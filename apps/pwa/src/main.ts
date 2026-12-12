@@ -65,6 +65,7 @@ class CompanionApp {
   private sidebarHub?: ProjectsDrawerView;
   private projectsTabHub?: ProjectsDrawerView;
   private drawerOpen = false;
+  private projectScope: 'projects' | 'media' = 'projects';
   private lastHubFetchAt = 0;
 
   constructor() {
@@ -176,9 +177,20 @@ class CompanionApp {
             ${link(destinations[0])}
             <button type="button" class="alpha-nav-item" id="alpha-open-library">${sidebarIcon('M4 5h16v14H4zM4 17l5-5 3 3 3-3 5 5')}Media Library</button>
             <button type="button" class="alpha-nav-item" id="alpha-upload-library">${sidebarIcon('M6 10v10h12V10M12 15V3m-4 4 4-4 4 4')}Upload to Library</button>
-            ${destinations.slice(1).map(link).join('')}
+            ${destinations.slice(1, 3).map(link).join('')}
+            <span class="alpha-tablet-settings">${link(destinations[3])}</span>
           </nav>
           <div id="app-sidebar-hub"></div>
+          <div class="alpha-sidebar-dock">
+            <input id="alpha-sidebar-search-input" type="search" placeholder="Search projects" aria-label="Search projects" hidden />
+            <div class="alpha-sidebar-dock-actions">
+              <button type="button" class="btn-primary" id="alpha-sidebar-new" aria-label="New project">${sidebarIcon('M4 12h16M12 4v16')}New</button>
+              <div class="alpha-sidebar-utilities">
+                <button type="button" class="icon-touch-btn" id="alpha-sidebar-search" aria-label="Search projects" aria-expanded="false">${sidebarIcon('M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 4 4')}</button>
+                <button type="button" class="icon-touch-btn" data-tab="settings" aria-label="Settings">${sidebarIcon(destinations[3][2])}</button>
+              </div>
+            </div>
+          </div>
         </aside>
 
         <main class="app-main">
@@ -229,7 +241,7 @@ class CompanionApp {
           <div data-screen="projects" hidden>
             <section class="card">
               <div class="card-title">
-                <span>Desktop Projects &amp; Media Library</span>
+                <span id="projects-destination-title">Projects</span>
                 <span id="project-count-badge" style="font-size: 0.75rem; color: var(--text-muted);">0 projects</span>
               </div>
               <div id="current-project-summary">Connect to synchronize the current desktop workspace.</div>
@@ -360,7 +372,7 @@ class CompanionApp {
     };
 
     const sidebarHubEl = document.getElementById('app-sidebar-hub');
-    if (sidebarHubEl) this.sidebarHub = new ProjectsDrawerView(sidebarHubEl, hubCallbacks);
+    if (sidebarHubEl) this.sidebarHub = new ProjectsDrawerView(sidebarHubEl, hubCallbacks, true);
 
     const projectsTabHubEl = document.getElementById('projects-tab-hub');
     if (projectsTabHubEl) this.projectsTabHub = new ProjectsDrawerView(projectsTabHubEl, hubCallbacks);
@@ -427,9 +439,8 @@ class CompanionApp {
 
   private openMediaLibrary(): void {
     this.setDrawerOpen(false);
+    this.projectScope = 'media';
     this.showTab('projects');
-    const media = document.querySelector<HTMLButtonElement>('#projects-tab-hub [data-hub-media-toggle]');
-    if (media?.getAttribute('aria-expanded') !== 'true') media?.click();
   }
 
   private updateMiniPlayer(): void {
@@ -458,6 +469,19 @@ class CompanionApp {
 
   private bindEvents(): void {
     document.getElementById('btn-drawer-toggle')?.addEventListener('click', () => this.setDrawerOpen(!this.drawerOpen));
+    const sidebarSearch = document.querySelector<HTMLInputElement>('#alpha-sidebar-search-input');
+    document.getElementById('alpha-sidebar-search')?.addEventListener('click', event => {
+      if (!sidebarSearch) return;
+      sidebarSearch.hidden = !sidebarSearch.hidden;
+      (event.currentTarget as HTMLButtonElement).setAttribute('aria-expanded', String(!sidebarSearch.hidden));
+      if (sidebarSearch.hidden) { sidebarSearch.value = ''; this.sidebarHub?.setQuery(''); }
+      else sidebarSearch.focus();
+    });
+    sidebarSearch?.addEventListener('input', () => this.sidebarHub?.setQuery(sidebarSearch.value));
+    document.getElementById('alpha-sidebar-new')?.addEventListener('click', () => {
+      if (!this.stateMachine.getDevice()) { this.setDrawerOpen(false); this.showCodePairing(); }
+      else void this.createDesktopProject();
+    });
     document.getElementById('btn-drawer-close')?.addEventListener('click', () => this.setDrawerOpen(false));
     document.getElementById('drawer-scrim')?.addEventListener('click', () => this.setDrawerOpen(false));
 
@@ -479,6 +503,7 @@ class CompanionApp {
     document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button =>
       button.addEventListener('click', () => {
         this.setDrawerOpen(false);
+        if (button.dataset.tab === 'projects') this.projectScope = 'projects';
         this.showTab(button.dataset.tab!);
       }),
     );
@@ -570,7 +595,11 @@ class CompanionApp {
       button.setAttribute('aria-current', active ? 'page' : 'false');
     });
     document.getElementById('active-section')?.replaceChildren(tab === 'transfers' ? 'Activity' : tab === 'settings' ? 'Settings' : tab === 'projects' ? 'Projects' : '');
-    if (tab === 'projects') void this.refreshProjects(true);
+    if (tab === 'projects') {
+      this.projectsTabHub?.show(this.projectScope);
+      document.getElementById('projects-destination-title')?.replaceChildren(this.projectScope === 'media' ? 'Media Library' : 'Projects');
+      void this.refreshProjects(true);
+    }
   }
 
   private setupListeners(): void {

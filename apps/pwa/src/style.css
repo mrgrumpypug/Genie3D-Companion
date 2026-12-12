@@ -283,7 +283,7 @@ body::before {
 }
 
 .alpha-nav-item:hover,
-.alpha-nav-item.active {
+.alpha-nav-item[aria-current='page'] {
   background: rgba(144, 182, 232, .13);
 }
 
@@ -2039,3 +2039,59 @@ video {
 }
 
 .reconnect-opt-out input { accent-color: #ed6f79; }
+
+.alpha-tablet-settings { display: none; }
+.alpha-sidebar-nav { margin-block: 4px 14px; }
+.alpha-nav-item {
+  gap: 18px;
+  padding-inline: 8px;
+  font-size: 22px;
+  font-weight: 500;
+  border-radius: 12px;
+}
+.alpha-nav-item svg { width: 23px; height: 23px; }
+.alpha-nav-item[aria-current='page'] { background: rgb(144 182 232 / 7%); }
+#app-sidebar-hub { flex: 1; padding-inline: 8px; padding-bottom: 12px; }
+#app-sidebar-hub h2 { font-size: 15px; margin: 20px 0 8px; }
+#app-sidebar-hub .hub-empty { padding-inline: 0; }
+.alpha-project-row { display: flex; align-items: center; gap: 4px; }
+.alpha-project-row .project-list-row {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+  font-size: 16px;
+  font-weight: 400;
+}
+.alpha-pin { width: 44px; height: 44px; color: var(--text-muted); background: transparent; border: 0; cursor: pointer; }
+.alpha-pin[aria-pressed='true'] { color: var(--accent-blue-light); }
+.alpha-sidebar-dock { position: sticky; bottom: 0; margin-top: auto; padding: 8px 0 4px; }
+.alpha-sidebar-dock-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#alpha-sidebar-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 48px;
+  border-radius: 999px;
+  padding-inline: 16px;
+  background: linear-gradient(175deg, #178cca, #0d5b9c);
+  font-size: 17px;
+}
+.alpha-sidebar-utilities,
+#alpha-sidebar-search-input {
+  color: var(--text-primary);
+  border: 1px solid rgb(204 228 255 / 22%);
+  border-radius: 999px;
+  background: rgb(142 174 222 / 13%);
+  backdrop-filter: blur(20px) saturate(155%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 11%);
+}
+.alpha-sidebar-utilities { display: flex; padding: 2px 6px; }
+.alpha-sidebar-utilities .icon-touch-btn { border: 0; background: transparent; }
+#alpha-sidebar-search-input { width: 100%; min-height: 48px; margin-bottom: 8px; padding: 0 15px; }
+@media (min-width: 768px) {
+  .alpha-tablet-settings { display: block; }
+  .alpha-sidebar-nav .alpha-nav-item { width: 100%; font-size: 15px; }
+  .alpha-sidebar-utilities [data-tab='settings'] { display: none; }
+}
