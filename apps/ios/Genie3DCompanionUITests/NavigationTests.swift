@@ -289,10 +289,13 @@ final class NavigationTests: XCTestCase {
         let quality = app.descendants(matching: .any)["photo-upload-quality-picker"].firstMatch
         XCTAssertTrue(quality.waitForExistence(timeout: 5))
         quality.tap()
-        let original = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label BEGINSWITH %@", "Original Quality")
-        ).firstMatch
+        let original = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label CONTAINS[c] %@",
+            "upload-quality-original", "Original Quality"
+        )).firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 5))
+        original.tap()
+        XCTAssertTrue((quality.value as? String)?.contains("Original Quality") == true)
     }
 
     @MainActor func testWaitingForConnectionQueueItem() {

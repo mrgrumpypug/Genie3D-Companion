@@ -36,35 +36,25 @@ public struct SettingsView: View {
 
                         DisclosureGroup(isExpanded: $showAdvanced) {
                             Menu {
-                                ForEach(UploadQualityMode.allCases, id: \.rawValue) { mode in
-                                    Toggle(isOn: Binding(
-                                        get: { uploadQualityMode == mode },
-                                        set: { if $0 { uploadQualityRaw = mode.rawValue } }
-                                    )) {
+                                Picker("Photo upload quality", selection: $uploadQualityRaw) {
+                                    ForEach(UploadQualityMode.allCases, id: \.rawValue) { mode in
                                         Text(mode.displayName)
-                                        Text(mode.detailDescription)
+                                            .tag(mode.rawValue)
+                                            .accessibilityIdentifier("upload-quality-\(mode.rawValue)")
                                     }
-                                    .menuActionDismissBehavior(.enabled)
                                 }
                             } label: {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Photo upload quality")
-                                            .foregroundStyle(GenieTokens.Colors.textPrimary)
-                                        Text(uploadQualityMode.displayName)
-                                            .font(.subheadline)
-                                            .foregroundStyle(GenieTokens.Colors.textSecondary)
-                                    }
-                                    Spacer(minLength: 8)
-                                    Image(systemName: "chevron.down")
-                                        .font(.caption.weight(.semibold))
+                                HStack {
+                                    Text("Photo upload quality")
+                                    Spacer()
+                                    Text(uploadQualityMode.displayName)
                                         .foregroundStyle(GenieTokens.Colors.textSecondary)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.caption)
                                         .accessibilityHidden(true)
                                 }
-                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .menuOrder(.fixed)
                             .accessibilityLabel("Photo upload quality")
                             .accessibilityValue(uploadQualityMode.displayName)
