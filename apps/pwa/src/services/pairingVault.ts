@@ -104,7 +104,13 @@ async function seal(enrollment: Enrollment, key: CryptoKey, record: PairedDevice
   return { ...enrollment, protection: PROTECTION, iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)) };
 }
 
+const OPT_OUT_PREFERENCE = 'genie3d.reconnect-verification-disabled';
+
 export class PairingVault {
+  private optedOut = (() => {
+    try { return localStorage.getItem(OPT_OUT_PREFERENCE) === 'true'; }
+    catch { return false; }
+  })();
   private stored = this.read();
   private record: PairedDeviceRecord | null = this.enabled ? null : this.stored as PairedDeviceRecord | null;
   private key: CryptoKey | null = null;
@@ -118,6 +124,10 @@ export class PairingVault {
     return this.enabled && !this.key;
   }
 
+  get needsSetup(): boolean {
+    return Boolean(this.record && !this.enabled && !this.optedOut);
+  }
+
   get device(): PairedDeviceRecord | null {
     return this.record;
   }
@@ -128,6 +138,8 @@ export class PairingVault {
     const sealed = await seal(enrollment, key, this.record);
     this.write(sealed, generation);
     this.key = key;
+    this.optedOut = false;
+    localStorage.removeItem(OPT_OUT_PREFERENCE);
   }
 
   async unlock(): Promise<void> {
@@ -166,8 +178,10 @@ export class PairingVault {
 
   disable(): void {
     if (this.locked) throw new Error('Unlock Companion to turn off device lock.');
-    this.write(this.record, this.generation);
+    if (this.enabled) this.write(this.record, this.generation);
     this.key = null;
+    try { localStorage.setItem(OPT_OUT_PREFERENCE, 'true'); } catch { /* valid for the current page */ }
+    this.optedOut = true;
   }
 
   reset(): void {

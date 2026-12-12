@@ -50,9 +50,9 @@ function registerServiceWorker(): void {
 
 class CompanionApp {
   private pairing = new PairingVault();
+  private reconnectProtection?: ReturnType<typeof bindDeviceLock>;
   private stateMachine: ConnectionStateMachine;
   private queue: CaptureQueueItem[] = [];
-  private currentStream: MediaStream | null = null;
   private projects: ProjectInfo[] = [];
   private syncedProjects: WorkspaceProjectSummary[] = [];
   private syncedMedia: WorkspaceMediaItem[] = [];
@@ -71,7 +71,10 @@ class CompanionApp {
     applyDesignTokens();
     registerServiceWorker();
 
-    this.stateMachine = new ConnectionStateMachine(this.pairing.device);
+    this.stateMachine = new ConnectionStateMachine(this.pairing.needsSetup ? null : this.pairing.device, {
+      permitsConnection: () => this.reconnectProtection?.permitsConnection() ?? false,
+      onContact: () => this.reconnectProtection?.markContact(),
+    });
     this.selectedProjectId = StorageService.getSelectedProject();
     this.initUI();
 
@@ -87,26 +90,19 @@ class CompanionApp {
             this.updateProjectsHubs();
           },
           onAddChoice: choice => {
-            if (choice === 'camera') {
-              document.getElementById('home-camera-input')?.click();
-            } else if (choice === 'library') {
+            if (choice === 'desktop_media') {
+              this.openMediaLibrary();
+            } else {
               document.getElementById('file-input')?.click();
-            } else if (choice === 'desktop_media') {
-              if (window.innerWidth >= 768) {
-                document.querySelector<HTMLButtonElement>('#app-sidebar-hub [data-hub-media-toggle]')?.click();
-              } else {
-                this.setDrawerOpen(true);
-                document.querySelector<HTMLButtonElement>('#app-sidebar-hub [data-hub-media-toggle]')?.click();
-              }
             }
           },
         },
       );
     }
 
+    this.reconnectProtection = bindDeviceLock(this.pairing, () => this.lockWorkspace(), () => this.resumeWorkspace());
     this.setupListeners();
-    bindDeviceLock(this.pairing, () => this.lockWorkspace(), () => this.resumeWorkspace());
-    if (!this.pairing.locked) this.openPairingLink();
+    if (!this.pairing.locked && !this.pairing.needsSetup) this.openPairingLink();
   }
 
   private lockWorkspace(): void {
@@ -114,8 +110,6 @@ class CompanionApp {
     pairingDialog?.close();
     this.workspace?.closeOptions();
     this.setDrawerOpen(false);
-    this.currentStream?.getTracks().forEach(track => track.stop());
-    this.currentStream = null;
 
     for (const [id, control] of this.transferControls) {
       const item = this.queue.find(item => item.id === id);
@@ -133,7 +127,6 @@ class CompanionApp {
     const device = this.pairing.device;
     this.lastHubFetchAt = 0;
     if (device) this.stateMachine.setPairedDevice(device);
-    if (document.querySelector('[data-screen="capture"]:not([hidden])')) void this.startCamera();
     this.openPairingLink();
   }
 
@@ -150,54 +143,41 @@ class CompanionApp {
     const appEl = document.getElementById('app');
     if (!appEl) return;
 
-    const tabs = ['home', 'capture', 'projects', 'transfers', 'settings'] as const;
-    const tabletTabs = ['home', 'capture', 'transfers', 'settings'] as const;
-    const navIcons = [
-      'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
-      'M3 7h4l2-3h6l2 3h4v14H3ZM16 14a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
-      'M3 5h7l2 3h9v13H3Z',
-      'M3 4h18v16H3ZM3 14h5l2 3h4l2-3h5',
-      'M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M6 18l2-2m8-8 2-2M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
-    ];
-    const tabLabel = (tab: (typeof tabs)[number]) =>
-      tab === 'home' ? 'Workspace' : tab === 'transfers' ? 'Activity' : tab[0].toUpperCase() + tab.slice(1);
+    const destinations = [
+      ['home', 'Workspace', 'M3 10 12 3l9 7v11h-6v-7H9v7H3Z'],
+      ['projects', 'Projects', 'M3 5h7l2 3h9v13H3Z'],
+      ['transfers', 'Activity', 'M3 12h4l3-6 4 12 3-6h4'],
+      ['settings', 'Settings', 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-7 0v6'],
+    ] as const;
+    const sidebarIcon = (path: string) => `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+    const link = ([tab, label, icon]: (typeof destinations)[number]) =>
+      `<button type="button" class="alpha-nav-item" data-tab="${tab}" aria-current="${tab === 'home' ? 'page' : 'false'}">${sidebarIcon(icon)}${label}</button>`;
 
     appEl.innerHTML = `
       <div class="app-shell" id="app-shell">
         <header class="app-header">
           <div class="header-left">
-            <button type="button" class="icon-touch-btn" id="btn-drawer-toggle" aria-label="Open Projects and Media Library" aria-expanded="false">☰</button>
-            <div class="brand">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M12 2L2 7L12 12L22 7L12 2Z" stroke="#60A5FA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M2 17L12 22L22 17" stroke="#A78BFA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M2 12L12 17L22 12" stroke="#60A5FA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <h1>Genie3D</h1>
-            </div>
+            <button type="button" class="icon-touch-btn" id="btn-drawer-toggle" aria-label="Open sidebar" aria-expanded="false" aria-controls="app-sidebar">${sidebarIcon('M4 9h15M4 15h11')}</button>
+            <span class="active-section" id="active-section"></span>
           </div>
-          <nav class="tablet-nav" aria-label="Tablet sections">
-            ${tabletTabs
-              .map(
-                (tab, idx) =>
-                  `<button type="button" class="tablet-nav-btn ${idx === 0 ? 'active' : ''}" data-tab="${tab}" aria-current="${
-                    idx === 0 ? 'page' : 'false'
-                  }">${tabLabel(tab)}</button>`,
-              )
-              .join('')}
-          </nav>
-          <div class="status-badge" id="status-badge">
+          <button type="button" class="status-badge" id="status-badge" aria-label="Computer connection">
             <span class="status-dot" id="status-dot"></span>
-            <span id="status-text">Unpaired</span>
-          </div>
+            <span id="status-text">Pair</span>
+          </button>
         </header>
 
         <div class="drawer-scrim" id="drawer-scrim" hidden></div>
-        <aside class="app-sidebar" id="app-sidebar" aria-label="Projects and Media Library">
+        <aside class="app-sidebar" id="app-sidebar" aria-label="Sidebar">
           <div class="sidebar-mobile-header">
-            <span>Workspace Hub</span>
-            <button type="button" class="icon-touch-btn" id="btn-drawer-close" aria-label="Close Projects drawer">×</button>
+            <span>Genie3D</span>
+            <button type="button" class="icon-touch-btn" id="btn-drawer-close" aria-label="Close sidebar">×</button>
           </div>
+          <nav class="alpha-sidebar-nav" aria-label="Companion sections">
+            ${link(destinations[0])}
+            <button type="button" class="alpha-nav-item" id="alpha-open-library">${sidebarIcon('M4 5h16v14H4zM4 17l5-5 3 3 3-3 5 5')}Media Library</button>
+            <button type="button" class="alpha-nav-item" id="alpha-upload-library">${sidebarIcon('M6 10v10h12V10M12 15V3m-4 4 4-4 4 4')}Upload to Library</button>
+            ${destinations.slice(1).map(link).join('')}
+          </nav>
           <div id="app-sidebar-hub"></div>
         </aside>
 
@@ -220,18 +200,6 @@ class CompanionApp {
             </details>
 
             <section class="card" id="desktop-workspace"></section>
-
-            <section class="card scan-card" id="workspace-capture" aria-label="Add workspace input">
-              <div class="scan-symbol" aria-hidden="true">⌖</div>
-              <h2>Add workspace input</h2>
-              <p>Photos arrive in desktop intake. Select “Stage in workspace” after receipt.</p>
-              <input type="file" id="home-camera-input" accept="image/*" capture="environment" style="display: none;" />
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; margin-top: 10px;">
-                <button type="button" class="btn-secondary" id="btn-home-camera">Camera</button>
-                <button type="button" class="btn-secondary" id="btn-home-gallery">Photos</button>
-              </div>
-              <button type="button" class="btn-secondary" id="btn-open-capture" style="margin-top: 10px; width: 100%;">Open viewfinder</button>
-            </section>
 
             <section class="card" hidden id="home-generation-section" style="display: none;">
               <div class="card-title">
@@ -271,29 +239,6 @@ class CompanionApp {
                 <option value="">Default Intake</option>
               </select>
             </section>
-          </div>
-
-          <div data-screen="capture" hidden>
-            <section class="card" style="padding: 10px;">
-              <div class="viewfinder-container">
-                <p id="camera-feedback" role="status">Open the camera or choose photos from your gallery.</p>
-                <video id="viewfinder" autoplay playsinline muted></video>
-                <div class="reticle-overlay">
-                  <div class="reticle-corner tl"></div>
-                  <div class="reticle-corner tr"></div>
-                  <div class="reticle-corner bl"></div>
-                  <div class="reticle-corner br"></div>
-                  <div class="reticle-center"></div>
-                </div>
-              </div>
-              <div class="shutter-panel">
-                <input type="file" id="file-input" accept="image/*,.heic,.heif" multiple style="display: none;" />
-                <button type="button" class="btn-secondary" id="btn-gallery">Gallery</button>
-                <button type="button" class="btn-shutter" id="btn-shutter" aria-label="Take Photo"></button>
-                <button type="button" class="btn-secondary" id="btn-camera-toggle">Flip</button>
-              </div>
-            </section>
-            <button type="button" class="btn-secondary" id="btn-capture-queue">View Transfers</button>
           </div>
 
           <div data-screen="transfers" hidden>
@@ -386,18 +331,8 @@ class CompanionApp {
 
         <div class="mini-player-host" id="mini-player-slot" hidden></div>
 
-        <nav class="bottom-nav" aria-label="Companion tabs">
-          ${tabs
-            .map(
-              (tab, index) =>
-                `<button type="button" class="nav-item ${index === 0 ? 'active' : ''}" data-tab="${tab}" aria-current="${
-                  index === 0 ? 'page' : 'false'
-                }"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="${
-                  navIcons[index]
-                }"/></svg><span>${tabLabel(tab)}</span></button>`,
-            )
-            .join('')}
-        </nav>
+        <input type="file" id="file-input" accept="image/*,.heic,.heif" multiple hidden />
+        <input type="file" id="library-file-input" accept="image/*,.heic,.heif" multiple hidden />
       </div>
       ${deviceLockScreen}
     `;
@@ -490,6 +425,13 @@ class CompanionApp {
     }
   }
 
+  private openMediaLibrary(): void {
+    this.setDrawerOpen(false);
+    this.showTab('projects');
+    const media = document.querySelector<HTMLButtonElement>('#projects-tab-hub [data-hub-media-toggle]');
+    if (media?.getAttribute('aria-expanded') !== 'true') media?.click();
+  }
+
   private updateMiniPlayer(): void {
     const snap = this.workspace?.getSnapshot();
     this.miniPlayer?.update({
@@ -514,36 +456,6 @@ class CompanionApp {
     this.projectsTabHub?.setData(payload);
   }
 
-  private async startCamera(facingMode: 'environment' | 'user' = 'environment'): Promise<void> {
-    const video = document.getElementById('viewfinder') as HTMLVideoElement;
-    if (!video || this.pairing.locked) return;
-
-    if (this.currentStream) {
-      this.currentStream.getTracks().forEach(t => t.stop());
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
-        audio: false,
-      });
-      if (this.pairing.locked) {
-        stream.getTracks().forEach(track => track.stop());
-        return;
-      }
-      this.currentStream = stream;
-      video.srcObject = this.currentStream;
-      const feedback = document.getElementById('camera-feedback');
-      if (feedback) feedback.hidden = true;
-    } catch {
-      const feedback = document.getElementById('camera-feedback');
-      if (feedback) {
-        feedback.hidden = false;
-        feedback.textContent = 'Camera unavailable. Allow camera access or choose photos from Gallery.';
-      }
-    }
-  }
-
   private bindEvents(): void {
     document.getElementById('btn-drawer-toggle')?.addEventListener('click', () => this.setDrawerOpen(!this.drawerOpen));
     document.getElementById('btn-drawer-close')?.addEventListener('click', () => this.setDrawerOpen(false));
@@ -565,14 +477,24 @@ class CompanionApp {
       });
     }
     document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button =>
-      button.addEventListener('click', () => this.showTab(button.dataset.tab!)),
+      button.addEventListener('click', () => {
+        this.setDrawerOpen(false);
+        this.showTab(button.dataset.tab!);
+      }),
     );
     document.getElementById('btn-activity-workspace')?.addEventListener('click', () => this.showTab('home'));
     document.getElementById('btn-project-workspace')?.addEventListener('click', () => this.showTab('home'));
-    document.getElementById('btn-open-capture')?.addEventListener('click', () => this.showTab('capture'));
-    for (const id of ['btn-open-transfers', 'btn-capture-queue']) {
-      document.getElementById(id)?.addEventListener('click', () => this.showTab('transfers'));
-    }
+    document.getElementById('btn-open-transfers')?.addEventListener('click', () => this.showTab('transfers'));
+    document.getElementById('status-badge')?.addEventListener('click', () => this.showCodePairing());
+    document.getElementById('alpha-open-library')?.addEventListener('click', () => this.openMediaLibrary());
+    document.getElementById('alpha-upload-library')?.addEventListener('click', () => {
+      this.setDrawerOpen(false);
+      if (!this.stateMachine.getDevice()?.remote) {
+        this.showCodePairing();
+        return;
+      }
+      document.getElementById('library-file-input')?.click();
+    });
     document.getElementById('btn-settings-pair')?.addEventListener('click', () => this.showCodePairing());
     document.getElementById('btn-reconnect')?.addEventListener('click', () => this.stateMachine.connect());
     document.getElementById('btn-forget')?.addEventListener('click', async () => {
@@ -605,43 +527,30 @@ class CompanionApp {
       this.queue = [];
       this.renderQueue();
     });
-    let facing: 'environment' | 'user' = 'environment';
-    document.getElementById('btn-camera-toggle')?.addEventListener('click', () => {
-      facing = facing === 'environment' ? 'user' : 'environment';
-      void this.startCamera(facing);
-    });
-    const btnShutter = document.getElementById('btn-shutter');
-    const btnGallery = document.getElementById('btn-gallery');
-    const btnHomeGallery = document.getElementById('btn-home-gallery');
-    const btnHomeCamera = document.getElementById('btn-home-camera');
-    const homeCameraInput = document.getElementById('home-camera-input') as HTMLInputElement;
-    const fileInput = document.getElementById('file-input') as HTMLInputElement;
     const btnPair = document.getElementById('btn-pair-toggle');
     const btnStartGen = document.getElementById('btn-start-generation');
     const btnHomeStartGen = document.getElementById('btn-home-start-generation');
-
-    btnShutter?.addEventListener('click', () => this.captureFrame());
-    btnGallery?.addEventListener('click', () => fileInput?.click());
-    btnHomeGallery?.addEventListener('click', () => fileInput?.click());
-    btnHomeCamera?.addEventListener('click', () => homeCameraInput?.click());
-
-    const handleFiles = (target: HTMLInputElement) => {
-      if (target.files) {
+    const bindPicker = (id: string, destination?: 'library') => {
+      const picker = document.querySelector<HTMLInputElement>(`#${id}`);
+      picker?.addEventListener('change', () => {
+        const files = Array.from(picker.files ?? []);
+        picker.value = '';
+        if (!files.length) return;
+        if (destination) this.showTab('transfers');
         void (async () => {
-          for (const file of Array.from(target.files || [])) {
+          for (const file of files) {
             try {
-              await this.enqueueFile(file);
+              await this.enqueueFile(file, destination);
             } catch (error) {
-              alert(String(error));
+              alert(error instanceof Error ? error.message : String(error));
               break;
             }
           }
-          target.value = '';
         })();
-      }
+      });
     };
-    fileInput?.addEventListener('change', e => handleFiles(e.target as HTMLInputElement));
-    homeCameraInput?.addEventListener('change', e => handleFiles(e.target as HTMLInputElement));
+    bindPicker('file-input');
+    bindPicker('library-file-input', 'library');
 
     btnPair?.addEventListener('click', () => {
       this.showCodePairing();
@@ -660,11 +569,7 @@ class CompanionApp {
       button.classList.toggle('active', active);
       button.setAttribute('aria-current', active ? 'page' : 'false');
     });
-    if (tab === 'capture') void this.startCamera();
-    else {
-      this.currentStream?.getTracks().forEach(track => track.stop());
-      this.currentStream = null;
-    }
+    document.getElementById('active-section')?.replaceChildren(tab === 'transfers' ? 'Activity' : tab === 'settings' ? 'Settings' : tab === 'projects' ? 'Projects' : '');
     if (tab === 'projects') void this.refreshProjects(true);
   }
 
@@ -708,7 +613,7 @@ class CompanionApp {
         case 'connected_remote':
           dot.classList.add('online');
           text.textContent = 'Remote online';
-          details.textContent = 'Connected to your Genie3D computer. Choose or take photos below to send them automatically.';
+          details.textContent = 'Connected to your Genie3D computer.';
           void this.refreshProjects();
           void this.processQueue();
           break;
@@ -725,7 +630,7 @@ class CompanionApp {
           details.textContent = 'Paired · Will connect automatically when Genie3D is open.';
           break;
         default:
-          text.textContent = 'Unpaired';
+          text.textContent = 'Pair';
           details.textContent = 'Not paired yet. Scan the QR code on your Genie3D computer screen, or tap "Enter Code / Pair".';
       }
       this.updateProjectsHubs();
@@ -738,7 +643,7 @@ class CompanionApp {
   }
 
   private showCodePairing(initialCode = '', autoStart = false): void {
-    if (this.pairing.locked || document.getElementById('code-pairing')) return;
+    if (this.pairing.locked || this.pairing.needsSetup || document.getElementById('code-pairing')) return;
     const dialog = document.createElement('dialog');
     dialog.id = 'code-pairing';
     const cancellation = new AbortController();
@@ -804,8 +709,8 @@ class CompanionApp {
         };
         cancellation.signal.throwIfAborted();
         await this.pairing.save(record);
-        this.stateMachine.setPairedDevice(record);
         dialog.close();
+        this.applyPairing(record);
       } catch (error) {
         feedback.textContent = error instanceof Error ? error.message : 'Pairing failed.';
       } finally {
@@ -848,7 +753,15 @@ class CompanionApp {
       pairedAt: Date.now(),
     };
     await this.pairing.save(record);
-    this.stateMachine.setPairedDevice(record);
+    this.applyPairing(record);
+  }
+
+  private applyPairing(record: NonNullable<PairingVault['device']>): void {
+    if (this.pairing.needsSetup) {
+      this.reconnectProtection?.refresh();
+    } else {
+      this.stateMachine.setPairedDevice(record);
+    }
   }
 
   private async refreshProjects(force = false): Promise<void> {
@@ -957,31 +870,7 @@ class CompanionApp {
     }
   }
 
-  private captureFrame(): void {
-    const video = document.getElementById('viewfinder') as HTMLVideoElement;
-    if (!video || !this.currentStream) return;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 1920;
-    canvas.height = video.videoHeight || 1080;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob(
-      blob => {
-        if (blob) {
-          const filename = `scan-${Date.now()}.jpg`;
-          const file = new File([blob], filename, { type: 'image/jpeg', lastModified: Date.now() });
-          void this.enqueueFile(file);
-        }
-      },
-      'image/jpeg',
-      0.95,
-    );
-  }
-
-  private async enqueueFile(file: File): Promise<void> {
+  private async enqueueFile(file: File, destination?: 'library'): Promise<void> {
     if (file.size > RAW_MEMORY_CAP_BYTES) {
       throw new Error('Selected photo exceeds the 128 MiB browser decoding safety limit.');
     }
@@ -1011,6 +900,7 @@ class CompanionApp {
       sha256,
       targetProjectId: this.selectedProjectId || undefined,
       uploadMetadata: prepared.metadata,
+      destination,
       addedAt: Date.now(),
     };
     this.queue.push(item);
@@ -1033,7 +923,7 @@ class CompanionApp {
     const pending = this.queue.filter(q =>
       ['pending', 'waiting_for_connection', 'uploading', 'paused', 'importing'].includes(q.status),
     ).length;
-    const verified = this.queue.filter(q => q.status === 'uploaded_and_verified').length;
+    const verified = this.queue.filter(q => q.status === 'uploaded_and_verified' && !q.destination).length;
     const retry = document.getElementById('btn-retry-failed') as HTMLButtonElement | null;
     if (retry) retry.disabled = !this.queue.some(item => item.status === 'failed');
     for (const id of ['btn-cancel-all', 'home-cancel-all']) {
@@ -1068,7 +958,7 @@ class CompanionApp {
           <div style="font-weight: 500;">${escapeText(item.file.name)}</div>
           <div class="queue-status" style="color: var(--text-muted); font-size: 0.75rem;">${
             item.status === 'uploaded_and_verified'
-              ? '✓ Sent to computer'
+              ? item.destination === 'library' ? 'Saved to Library' : '✓ Sent to computer'
               : item.status === 'cancelled'
                 ? 'Cancelled'
                 : item.status === 'paused'
@@ -1218,6 +1108,7 @@ class CompanionApp {
             this.renderQueue();
           },
           metadata: next.uploadMetadata,
+          destination: next.destination,
         },
       );
       next.transferId = receipt.photoId;

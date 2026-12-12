@@ -23,14 +23,13 @@ export interface PromptComposerOptions {
   draftPrompt: string;
   draftDirty: boolean;
   synchronized: boolean;
-  activeModelLabel: string;
   activeToolLabel: string;
   batchPromptMode: 'auto' | 'manual';
   isBatchActive: boolean;
 }
 
 export function renderPromptComposer(opts: PromptComposerOptions): string {
-  const { workspace, primaryAction, draftPrompt, draftDirty, synchronized, activeModelLabel, activeToolLabel, batchPromptMode, isBatchActive } = opts;
+  const { workspace, primaryAction, draftPrompt, draftDirty, synchronized, activeToolLabel, batchPromptMode, isBatchActive } = opts;
   const staged = workspace.inputs.filter(input => input.role !== 'received');
   const selectedCount = workspace.inputs.filter(input => input.selected).length;
   const isBusy = Boolean(workspace.busy || workspace.job?.state === 'running');
@@ -107,14 +106,10 @@ export function renderPromptComposer(opts: PromptComposerOptions): string {
       <div class="omnibox-toolbar">
         <div class="omnibox-toolbar-left">
           <button type="button" class="omnibox-icon-pill" id="btn-omnibox-add" data-omnibox-add="true" aria-label="Add photos or desktop media" aria-haspopup="menu">+</button>
-          <button type="button" class="omnibox-pill" id="btn-omnibox-tools" data-omnibox-tools="true" aria-haspopup="menu">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v18M3 12h18"/></svg>
-            <span>${escapeHtml(activeToolLabel)}</span>
+          <button type="button" class="omnibox-icon-pill" id="btn-omnibox-tools" data-omnibox-tools="true" aria-haspopup="dialog" aria-label="${workspace.stage === 'Input' ? 'Options' : 'Settings'}">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-7 0v6"/></svg>
           </button>
-          <button type="button" class="omnibox-pill" id="btn-omnibox-model" data-omnibox-model="true" aria-haspopup="menu">
-            <span>${escapeHtml(activeModelLabel)}</span>
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
+          ${activeToolLabel !== 'Tools' ? `<span class="omnibox-pill">${escapeHtml(activeToolLabel)}</span>` : ''}
         </div>
         <div class="omnibox-toolbar-right">
           ${draftDirty && workspace.stage === 'Input' ? '<button type="button" class="btn-secondary omnibox-save-prompt" data-save-prompt="true">Save</button>' : ''}

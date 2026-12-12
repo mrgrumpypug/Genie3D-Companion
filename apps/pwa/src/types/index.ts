@@ -50,6 +50,7 @@ export interface CaptureQueueItem {
   sha256: string;
   targetProjectId?: string;
   uploadMetadata?: UploadImageMetadata;
+  destination?: 'library';
   errorMessage?: string;
   transferId?: string;
   addedAt: number;

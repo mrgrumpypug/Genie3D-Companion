@@ -1,4 +1,6 @@
-const CACHE_NAME = 'genie3d-pwa-v2';
+const CACHE_PREFIX = 'genie3d-pwa-alpha-';
+const CACHE_SCOPE = ':' + self.registration.scope;
+const CACHE_NAME = CACHE_PREFIX + 'v1' + CACHE_SCOPE;
 
 function resolveScoped(relPath) {
   return new URL(relPath, self.registration.scope).toString();
@@ -48,7 +50,7 @@ self.addEventListener('activate', event => {
       .then(keys =>
         Promise.all(
           keys
-            .filter(key => key.startsWith('genie3d-pwa-') && key !== CACHE_NAME)
+            .filter(key => key.startsWith(CACHE_PREFIX) && key.endsWith(CACHE_SCOPE) && key !== CACHE_NAME)
             .map(key => caches.delete(key)),
         ),
       )

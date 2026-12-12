@@ -14,7 +14,10 @@ export class ConnectionStateMachine {
   private activeConnect: Promise<void> | null = null;
   private connectingDevice: PairedDeviceRecord | null = null;
 
-  constructor(initialDevice: PairedDeviceRecord | null) {
+  constructor(initialDevice: PairedDeviceRecord | null, private session?: {
+    permitsConnection: () => boolean;
+    onContact: () => void;
+  }) {
     if (initialDevice) {
       this.pairedDevice = initialDevice;
       this.transition('paired_offline');
@@ -109,6 +112,7 @@ export class ConnectionStateMachine {
       this.transition('unpaired');
       return;
     }
+    if (this.session && !this.session.permitsConnection()) return;
     this.ensureEnvironmentListeners();
     if (this.activeConnect && this.connectingDevice === this.pairedDevice) {
       return this.activeConnect;
@@ -133,6 +137,7 @@ export class ConnectionStateMachine {
       const isAlive = await ApiService.verifyHeartbeat(device, message => { this.lastFailure = message; });
       if (this.pairedDevice !== device) return;
       if (isAlive) {
+        this.session?.onContact();
         this.lastFailure = '';
         this.transition(device.remote ? 'connected_remote' : 'connected_local');
         this.startHeartbeat();
@@ -165,7 +170,7 @@ export class ConnectionStateMachine {
     this.stopHeartbeat();
     const setTimer = typeof window !== 'undefined' && typeof window.setInterval === 'function' ? window.setInterval : setInterval;
     this.heartbeatTimer = setTimer(async () => {
-      if (!this.pairedDevice || this.checkingHeartbeat) return;
+      if (!this.pairedDevice || this.checkingHeartbeat || (this.session && !this.session.permitsConnection())) return;
       this.checkingHeartbeat = true;
       const device = this.pairedDevice;
       try {
@@ -180,6 +185,7 @@ export class ConnectionStateMachine {
           this.transition('paired_offline', this.lastFailure || 'Computer has not answered the secure connection check');
         }
       } else {
+        this.session?.onContact();
         this.lastFailure = '';
         if (this.currentStatus === 'reconnecting' || this.currentStatus === 'paired_offline') {
           this.transition(this.pairedDevice.remote ? 'connected_remote' : 'connected_local');

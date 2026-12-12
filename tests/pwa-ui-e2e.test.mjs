@@ -13,6 +13,7 @@ const distDir = path.join(repoRoot, 'apps', 'pwa', 'dist');
 async function loadPlaywright() {
   for (const candidate of [
     'playwright',
+    process.env.GENIE_PLAYWRIGHT_MODULE,
     path.join(repoRoot, 'apps', 'pwa', 'node_modules', 'playwright', 'index.js'),
     process.env.APPDATA
       ? path.join(process.env.APPDATA, 'npm', 'node_modules', '@playwright', 'cli', 'node_modules', 'playwright', 'index.js')
@@ -216,7 +217,7 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   const executablePath = await resolveChromiumExecutable(pw);
   const browser = await pw.chromium.launch({
     headless: true,
-    ...(executablePath ? { executablePath } : {}),
+    ...(executablePath ? { executablePath } : process.env.GENIE_CHROMIUM_CHANNEL ? { channel: process.env.GENIE_CHROMIUM_CHANNEL } : {}),
     args: ['--enable-unsafe-swiftshader'],
   });
   t.after(() => browser.close());
@@ -234,8 +235,7 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
 
     await ctx.setOffline(true);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    const offlineHeading = await page.textContent('.brand h1');
-    assert.equal(offlineHeading, 'Genie3D');
+    assert.equal(await page.getByRole('button', { name: 'Open sidebar' }).isVisible(), true);
     await ctx.setOffline(false);
     await ctx.close();
   }
@@ -323,6 +323,7 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   await ctx.addInitScript(record => {
     if (!localStorage.getItem('genie3d_paired_device')) {
       localStorage.setItem('genie3d_paired_device', JSON.stringify(record));
+      localStorage.setItem('genie3d.reconnect-verification-disabled', 'true');
     }
   }, {
     deviceId,
@@ -402,7 +403,7 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
           sha256: glbSha256,
         },
       };
-    } else if (cmd.type === 'begin') {
+    } else if (cmd.type === 'begin' || cmd.type === 'begin_library') {
       uploadBegins.push(cmd);
       replyObj = { offset: 0 };
     } else if (cmd.type === 'chunk') {
@@ -447,16 +448,19 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
     assert.deepEqual(metrics.badTargets, [], `Sub-44px touch targets found at ${vp.width}x${vp.height}`);
   }
 
-  // Verify Model -> Instructions -> View bottom-sheet drill-down
-  await page.click('#btn-omnibox-model');
-  await page.waitForSelector('[data-drill="instructions"]');
-  await page.click('[data-drill="instructions"]');
-  await page.waitForSelector('[data-drill="view"]');
-  await page.click('[data-drill="view"]');
-  await page.waitForSelector('[data-select-view="front"]');
-  await page.click('[data-select-view="front"]');
-  await page.waitForTimeout(100);
-  assert.ok(fieldEdits.some(e => e.field === 'view_mode' && e.value === 'front'));
+  // The compact alpha uses the sidebar for navigation and a single Options sheet.
+  assert.equal(await page.locator('.bottom-nav, [data-screen="capture"]').count(), 0);
+  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await page.getByRole('button', { name: 'Upload to Library' }).waitFor();
+  await page.getByRole('button', { name: 'Close sidebar' }).click();
+  await page.click('#btn-omnibox-add');
+  assert.equal(await page.locator('[data-add-choice="camera"]').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Photos', exact: true }).isVisible(), true);
+  await page.keyboard.press('Escape');
+  await page.click('#btn-omnibox-tools');
+  await page.locator('select[data-cascade-field="view_mode"]').selectOption('front');
+  await waitForCondition(() => fieldEdits.some(edit => edit.field === 'view_mode' && edit.value === 'front'));
+  await page.getByRole('button', { name: 'Done' }).click();
 
   // Verify TouchMaskCanvas 1-finger stroke + 2-finger pinch-zoom
   await page.click('[data-toggle-mask="true"]');
@@ -493,16 +497,16 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   await page.waitForTimeout(150);
   const tabletLayout = await page.evaluate(() => {
     const sidebar = document.getElementById('app-sidebar').getBoundingClientRect();
-    const bottomNavStyle = getComputedStyle(document.querySelector('.bottom-nav'));
+    const bottomNavExists = Boolean(document.querySelector('.bottom-nav'));
     return {
       overflow: document.documentElement.scrollWidth > window.innerWidth,
       sidebarWidth: Math.round(sidebar.width),
-      bottomNavDisplay: bottomNavStyle.display,
+      bottomNavExists,
     };
   });
   assert.equal(tabletLayout.overflow, false);
   assert.equal(tabletLayout.sidebarWidth, 288);
-  assert.equal(tabletLayout.bottomNavDisplay, 'none');
+  assert.equal(tabletLayout.bottomNavExists, false);
 
   // Verify GenerationMiniPlayer & synced Projects / Media Library in sidebar
   assert.equal(await page.isVisible('.generation-mini-player'), true);
@@ -550,7 +554,7 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   assert.ok(uploadBegins[0].encodedBytes < uploadBegins[0].originalBytes);
 
   // Switch to buried Original Quality in Settings -> Advanced
-  await page.click('.tablet-nav-btn[data-tab="settings"]');
+  await page.click('.alpha-nav-item[data-tab="settings"]');
   await page.click('#settings-advanced summary');
   await page.click('input[name="upload-quality"][value="original"]');
   assert.equal(await page.isVisible('#upload-quality-warning'), true);
@@ -568,10 +572,17 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   assert.equal(uploadBegins[1].encodedBytes, pngBuffer.length);
   assert.equal(uploadBegins[1].exifBaked, false);
 
+  // The sidebar sends an existing photo to the dedicated Library destination.
+  const libraryPicker = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Upload to Library' }).click();
+  await (await libraryPicker).setFiles({ name: 'for-later.png', mimeType: 'image/png', buffer: Buffer.from(pngBuffer) });
+  await waitForCondition(() => uploadBegins.some(upload => upload.type === 'begin_library'));
+  await page.getByText('Saved to Library', { exact: false }).waitFor();
+
   // Verify Three.js 3D Preview + IndexedDB cache reuse across reload + light-edit sync
   stage = 'Result';
   revisionNum++;
-  await page.click('.tablet-nav-btn[data-tab="home"]');
+  await page.click('.alpha-nav-item[data-tab="home"]');
   await page.click('[data-refresh="true"]');
   await page.waitForSelector('.preview3d-host');
   try {
@@ -643,4 +654,77 @@ test('PWA E2E: subpath sw.js offline reload, responsive layouts, cascade, touch 
   assert.equal(previewFetchCalls, callsAfterFirstLoad);
 
   await ctx.close();
+});
+
+test('alpha reconnect verifies an enrolled platform passkey after the away window', async t => {
+  const pw = await loadPlaywright();
+  assert.ok(pw);
+  const { server, port } = await startDistServer();
+  t.after(() => { server.closeAllConnections?.(); server.close(); });
+  const executablePath = await resolveChromiumExecutable(pw);
+  const browser = await pw.chromium.launch({ headless: true,
+    ...(executablePath ? { executablePath } : process.env.GENIE_CHROMIUM_CHANNEL ? { channel: process.env.GENIE_CHROMIUM_CHANNEL } : {}),
+  });
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await ctx.addInitScript(() => {
+    if (!localStorage.getItem('genie3d_paired_device')) {
+      localStorage.setItem('genie3d_paired_device', JSON.stringify({
+        deviceId: 'virtual-phone', deviceName: 'Test Desktop', desktopEndpoint: 'https://lock-fixture.local',
+        desktopFingerprint: 'test-only', accessToken: 'test-only', pairedAt: Date.now(),
+      }));
+    }
+    const now = Date.now.bind(Date);
+    window.alphaClockShift = 0;
+    Date.now = () => now() + window.alphaClockShift;
+  });
+  let heartbeats = 0;
+  await ctx.route('https://lock-fixture.local/api/v1/**', async route => {
+    if (route.request().url().endsWith('/heartbeat')) heartbeats++;
+    await route.fulfill({ json: [] });
+  });
+  const page = await ctx.newPage();
+  const devtools = await ctx.newCDPSession(page);
+  await devtools.send('WebAuthn.enable');
+  await devtools.send('WebAuthn.addVirtualAuthenticator', { options: {
+    protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
+  } });
+  await page.goto(`http://localhost:${port}/`);
+  const dialog = page.locator('#device-lock-screen');
+  await dialog.getByRole('button', { name: 'Set up passkey' }).click();
+  await dialog.getByRole('button', { name: 'Confirm passkey' }).waitFor({ timeout: 8000 }).catch(async error => {
+    throw new Error(await dialog.locator('#device-lock-unlock-status').textContent() || String(error));
+  });
+  assert.equal(heartbeats, 0);
+  await dialog.getByRole('button', { name: 'Confirm passkey' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await waitForCondition(() => heartbeats > 0);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('genie3d_paired_device')).protection), 'genie3d-passkey-v1');
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.alphaClockShift = 899_000;
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await dialog.isVisible(), false);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.alphaClockShift += 900_000;
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.isVisible(), true);
+  const lockedCount = heartbeats;
+  await dialog.getByRole('checkbox').check();
+  assert.equal(heartbeats, lockedCount);
+  await dialog.getByRole('button', { name: 'Verify and turn off future checks' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('genie3d.reconnect-verification-disabled')), 'true');
+  await waitForCondition(() => heartbeats > lockedCount);
 });

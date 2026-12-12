@@ -50,3 +50,9 @@ The alpha uses the sidebar for navigation. Add Input imports existing photos or 
 Upload to Library in the sidebar uses the verified transfer queue with a dedicated Library destination. The desktop saves these images as mobile-sourced media without staging them. The updated desktop Library offers All and Mobile. The alpha requires the updated desktop for Library uploads.
 
 Reconnect verification is enabled by default for saved desktop pairings. A 15-minute background or connection expiry requires Face ID, Touch ID, or device passcode before reconnecting. The red opt-out requires one device verification and applies to subsequent sessions. Settings can re-enable verification.
+
+## Web and Android alpha
+
+The PWA follows the iOS sidebar, Add Input, Options and Activity layouts. Its photo and file options use the browser picker. Browsers with a PRF-capable platform passkey can encrypt the saved pairing and verify a reconnect. An encrypted pairing also requires verification when the page is reloaded because the previous page's key is gone.
+
+Android uses Material 3 Expressive, a compact modal drawer and a permanent drawer on tablets. Its reconnect prompt uses Android device credentials or strong biometrics. Photos from Upload to Library use the same verified transfer destination as iOS and the PWA.

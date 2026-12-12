@@ -29,7 +29,7 @@ const escape = (value: unknown) =>
 
 export interface DesktopWorkspaceCallbacks {
   onSnapshot?: (snapshot: WorkspaceSnapshot | undefined, synchronized: boolean) => void;
-  onAddChoice?: (choice: 'camera' | 'library' | 'desktop_media') => void;
+  onAddChoice?: (choice: 'library' | 'files' | 'desktop_media') => void;
 }
 
 const TINT_SWATCHES: ReadonlyArray<{ hex: string | null; label: string }> = [
@@ -167,15 +167,11 @@ export class DesktopWorkspace {
         return;
       }
       if (target.dataset.omniboxAdd && this.snapshot) {
-        this.cascade.openAddMenu(target);
+        this.cascade.openAddMenu(target, this.snapshot);
         return;
       }
       if (target.dataset.omniboxTools && this.snapshot) {
-        this.cascade.openTools(this.snapshot, target);
-        return;
-      }
-      if (target.dataset.omniboxModel && this.snapshot) {
-        this.cascade.openCascade(this.snapshot, target, 'model');
+        this.cascade.openOptions(this.snapshot, target);
         return;
       }
       if (target.dataset.toggleMask === 'true') {
@@ -749,14 +745,10 @@ export class DesktopWorkspace {
       )
       .join('');
 
-    const modelField = workspace.fields.find(f => f.id === 'model' || f.id === 'modelId');
     const viewField = workspace.fields.find(f => f.id === 'view_mode' || f.id === 'viewMode');
     const batchField = workspace.fields.find(f => f.id === 'batch_mode' || f.id === 'batchMode');
     const photoField = workspace.fields.find(f => f.id === 'photogrammetry_mode' || f.id === 'photogrammetryMode');
 
-    const activeModelLabel =
-      modelField?.options?.find(o => o.id === modelField.value)?.label ??
-      String(modelField?.value || (workspace.mode?.toLowerCase().includes('multi') ? 'Fusion 2.5' : 'Hunyuan3D 2.1'));
     const activeViewLabel =
       viewField?.options?.find(o => o.id === viewField.value)?.label ??
       VIEW_OPTIONS.find(v => v.id === viewField?.value)?.label ??
@@ -814,7 +806,6 @@ export class DesktopWorkspace {
       draftPrompt: this.draftPrompt,
       draftDirty: this.draftDirty,
       synchronized: this.synchronized,
-      activeModelLabel,
       activeToolLabel,
       batchPromptMode: this.batchPromptMode,
       isBatchActive: Boolean(batchField?.value),

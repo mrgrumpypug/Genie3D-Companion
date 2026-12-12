@@ -339,6 +339,7 @@ export class ApiService {
       const receipt = await uploadRemote(device.remote, file, onProgress, options);
       return { photoId: receipt.transfer, status: 'stored' };
     }
+    if (options.destination === 'library') throw new Error('Pair with the current Genie3D desktop to upload to the Library.');
     if (options.transferId) {
       const chunkedReceipt = await ApiService.uploadHttpChunked(device, sessionId, file, sha256, options.transferId, onProgress, options);
       if (chunkedReceipt) return chunkedReceipt;

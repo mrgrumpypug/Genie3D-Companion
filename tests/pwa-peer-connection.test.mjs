@@ -154,3 +154,22 @@ test('environment online and visibilitychange listeners reconnect from paired_of
   assert.equal(windowListeners.size, 0);
   assert.equal(docListeners.size, 0);
 });
+
+
+test('expired or locked sessions block reconnect and periodic heartbeat before sending', async t => {
+  const control = setup(t);
+  let permitted = false, verified = 0;
+  const machine = new ConnectionStateMachine(record('peer://genie3d-v1'), {
+    permitsConnection: () => permitted,
+    onContact: () => verified++,
+  });
+  t.after(() => machine.disconnect());
+  await machine.connect();
+  assert.equal(control.calls.length, 0);
+  permitted = true;
+  await machine.connect();
+  assert.equal(verified, 1);
+  permitted = false;
+  await control.tick();
+  assert.equal(control.calls.length, 1);
+});
