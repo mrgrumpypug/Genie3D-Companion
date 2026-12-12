@@ -127,7 +127,8 @@ data class TransferItem(
     var progress: Float = 0f,
     var errorMessage: String? = null,
     val metadata: CapturedFrameMetadata? = null,
-    val compressionMetadata: UploadCompressionMetadata? = null
+    val compressionMetadata: UploadCompressionMetadata? = null,
+    val saveToLibrary: Boolean = false,
 )
 
 data class ProjectSummary(

@@ -8,6 +8,7 @@ import com.genie3d.companion.core.model.TransferStatus
 import com.genie3d.companion.core.network.NetworkService
 import com.genie3d.companion.core.network.QueueReconnectPolicy
 import com.genie3d.companion.core.network.RemotePairingClient
+import com.genie3d.companion.core.network.reconnectExpired
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -23,6 +24,15 @@ import java.nio.file.Files
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class NetworkReconnectStateTest {
+    @Test
+    fun reconnectExpiresAtFifteenMinutes() {
+        val now = 1_000_000L
+        assertFalse(reconnectExpired(now - 899_999L, now))
+        assertTrue(reconnectExpired(now - 900_000L, now))
+        assertTrue(reconnectExpired(now + 1L, now))
+        assertTrue(reconnectExpired(0L, now))
+    }
+
     private val tempFiles = mutableListOf<File>()
 
     @After

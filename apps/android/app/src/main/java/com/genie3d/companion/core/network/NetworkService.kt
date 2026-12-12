@@ -149,6 +149,45 @@ class NetworkService private constructor() {
     @Volatile
     private var reconnectBackoffMs: Long = QueueReconnectPolicy.INITIAL_BACKOFF_MS
 
+    private val _needsReconnectVerification = MutableStateFlow(false)
+    val needsReconnectVerification: StateFlow<Boolean> = _needsReconnectVerification
+    @Volatile private var desktopConnectionAuthorized = true
+    @Volatile private var verificationEnabled = false
+    @Volatile private var lastDesktopContact = System.currentTimeMillis()
+    @Volatile private var backgroundedAt = 0L
+
+    fun markBackgrounded() {
+        backgroundedAt = System.currentTimeMillis()
+    }
+
+    fun authorizeDesktopConnection(allowed: Boolean, expires: Boolean) {
+        verificationEnabled = expires
+        if (allowed) {
+            if (!desktopConnectionAuthorized) lastDesktopContact = System.currentTimeMillis()
+            desktopConnectionAuthorized = true
+            backgroundedAt = 0L
+            _needsReconnectVerification.value = false
+            PeerTransport.setLocked(false)
+        } else {
+            desktopConnectionAuthorized = false
+            connectionEpoch++
+            stopHeartbeat()
+            if (_currentDesktop.value != null) _connectionState.value = ConnectionState.PAIRED_OFFLINE
+            PeerTransport.setLocked(true)
+        }
+    }
+
+    private fun permitsConnection(): Boolean {
+        if (!desktopConnectionAuthorized) return false
+        val background = backgroundedAt
+        if (verificationEnabled && (reconnectExpired(lastDesktopContact) || (background != 0L && reconnectExpired(background)))) {
+            authorizeDesktopConnection(allowed = false, expires = true)
+            _needsReconnectVerification.value = true
+            return false
+        }
+        return true
+    }
+
     fun configurePersistence(helper: KeystoreHelper) {
         persistence = helper
     }
@@ -203,6 +242,7 @@ class NetworkService private constructor() {
         connectionEpoch++
         reconnectBackoffMs = QueueReconnectPolicy.INITIAL_BACKOFF_MS
         val desktop = _currentDesktop.value ?: return
+        if (!permitsConnection()) return
         if (!_connectionState.value.isConnected) {
             _connectionState.value = ConnectionState.RECONNECTING
             startConnection()
@@ -244,6 +284,7 @@ class NetworkService private constructor() {
             if (_currentDesktop.value?.remote == true) RemotePairingClient.forget()
             persistence?.clearDesktop()
         } else {
+            lastDesktopContact = System.currentTimeMillis()
             persistence?.saveDesktop(desktop)
         }
         _currentDesktop.value = desktop
@@ -259,6 +300,8 @@ class NetworkService private constructor() {
 
     fun startConnection() {
         val desktop = _currentDesktop.value ?: return
+        if (!permitsConnection()) return
+        val startEpoch = connectionEpoch
         if (desktop.remote) {
             startHeartbeat()
             checkRemoteConnection()
@@ -274,15 +317,16 @@ class NetworkService private constructor() {
 
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (_currentDesktop.value?.deviceId == desktop.deviceId) {
+                if (desktopConnectionAuthorized && startEpoch == connectionEpoch && _currentDesktop.value?.deviceId == desktop.deviceId) {
                     _connectionState.value = ConnectionState.PAIRED_OFFLINE
                 }
             }
 
             override fun onResponse(call: Call, response: Response) {
                 response.use {
-                    if (_currentDesktop.value?.deviceId != desktop.deviceId) return
+                    if (!desktopConnectionAuthorized || startEpoch != connectionEpoch || _currentDesktop.value?.deviceId != desktop.deviceId) return
                     if (it.isSuccessful) {
+                        lastDesktopContact = System.currentTimeMillis()
                         reconnectBackoffMs = QueueReconnectPolicy.INITIAL_BACKOFF_MS
                         _connectionState.value = ConnectionState.CONNECTED_LOCAL
                         startHeartbeat()
@@ -312,6 +356,8 @@ class NetworkService private constructor() {
         heartbeatRunnable = object : Runnable {
             override fun run() {
                 val desktop = _currentDesktop.value ?: return
+                if (!permitsConnection()) return
+                val startEpoch = connectionEpoch
                 if (desktop.remote) {
                     checkRemoteConnection()
                     mainHandler.postDelayed(this, 5000)
@@ -325,7 +371,7 @@ class NetworkService private constructor() {
 
                 client.newCall(request).enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        if (_connectionState.value == ConnectionState.CONNECTED_LOCAL) {
+                        if (desktopConnectionAuthorized && startEpoch == connectionEpoch && _connectionState.value == ConnectionState.CONNECTED_LOCAL) {
                             _connectionState.value = ConnectionState.RECONNECTING
                             if (QueueReconnectPolicy.onNetworkLost(_uploadQueue.value)) {
                                 triggerQueueUpdate()
@@ -335,7 +381,9 @@ class NetworkService private constructor() {
 
                     override fun onResponse(call: Call, response: Response) {
                         response.use {
+                            if (!desktopConnectionAuthorized || startEpoch != connectionEpoch) return
                             if (it.isSuccessful) {
+                                lastDesktopContact = System.currentTimeMillis()
                                 val wasDisconnected = !_connectionState.value.isConnected
                                 _connectionState.value = ConnectionState.CONNECTED_LOCAL
                                 if (wasDisconnected) {
@@ -360,14 +408,16 @@ class NetworkService private constructor() {
 
     private fun checkRemoteConnection() {
         val desktop = _currentDesktop.value ?: return
-        if (remoteHeartbeatBusy) return
+        if (remoteHeartbeatBusy || !permitsConnection()) return
         remoteHeartbeatBusy = true
         val startEpoch = connectionEpoch
         remoteHeartbeatJob = remoteScope.launch {
             try {
                 val alive = RemotePairingClient.heartbeat()
-                if (_currentDesktop.value?.deviceId == desktop.deviceId) {
+                if (desktopConnectionAuthorized && _currentDesktop.value?.deviceId == desktop.deviceId) {
                     if (alive) {
+                        if (startEpoch != connectionEpoch) return@launch
+                        lastDesktopContact = System.currentTimeMillis()
                         reconnectBackoffMs = QueueReconnectPolicy.INITIAL_BACKOFF_MS
                         val wasDisconnected = !_connectionState.value.isConnected
                         _connectionState.value = ConnectionState.CONNECTED_REMOTE
@@ -475,7 +525,8 @@ class NetworkService private constructor() {
         file: File,
         filename: String,
         metadata: CapturedFrameMetadata?,
-        compressionMetadata: UploadCompressionMetadata? = null
+        compressionMetadata: UploadCompressionMetadata? = null,
+        saveToLibrary: Boolean = false,
     ) {
         val candidateSha = metadata?.checksumSha256?.lowercase()
         val sha256 = if (candidateSha != null && WorkspaceProtocolConstants.SHA256_HEX_REGEX.matches(candidateSha)) {
@@ -490,7 +541,8 @@ class NetworkService private constructor() {
             checksumSha256 = sha256,
             status = initialStatus,
             metadata = metadata,
-            compressionMetadata = compressionMetadata
+            compressionMetadata = compressionMetadata,
+            saveToLibrary = saveToLibrary,
         )
         val currentList = _uploadQueue.value.toMutableList()
         currentList.add(item)
@@ -574,7 +626,7 @@ class NetworkService private constructor() {
     fun processNextQueueItem() {
         if (isUploading) return
         val desktop = _currentDesktop.value ?: return
-        if (!_connectionState.value.isConnected) return
+        if (!_connectionState.value.isConnected || !permitsConnection()) return
 
         if (QueueReconnectPolicy.onConnectionRestored(_uploadQueue.value)) {
             triggerQueueUpdate()
@@ -603,10 +655,11 @@ class NetworkService private constructor() {
                         file = item.localFile,
                         name = item.filename,
                         uploadId = item.id,
-                        compressionMetadata = item.compressionMetadata
+                        compressionMetadata = item.compressionMetadata,
+                        saveToLibrary = item.saveToLibrary,
                     )
                     if (_currentDesktop.value?.deviceId != desktop.deviceId) return@launch
-                    verifiedTransfers[item.id] = transfer
+                    if (!item.saveToLibrary) verifiedTransfers[item.id] = transfer
                     item.status = TransferStatus.UPLOADED_AND_VERIFIED
                     item.progress = 1.0f
                 } catch (failure: Exception) {
@@ -631,6 +684,14 @@ class NetworkService private constructor() {
             return
         }
 
+        if (item.saveToLibrary) {
+            item.status = TransferStatus.FAILED
+            item.errorMessage = "Pair with the current Genie3D desktop to upload to the Library."
+            isUploading = false
+            triggerQueueUpdate()
+            processNextQueueItem()
+            return
+        }
         val mime = detectFileMimeType(item.localFile)
         val mediaType = mime.toMediaTypeOrNull()
         val body = item.localFile.asRequestBody(mediaType)
@@ -769,4 +830,9 @@ class NetworkService private constructor() {
             }
         })
     }
+}
+
+internal fun reconnectExpired(since: Long, now: Long = System.currentTimeMillis()): Boolean {
+    val age = now - since
+    return since == 0L || age < 0L || age >= 15 * 60 * 1000L
 }

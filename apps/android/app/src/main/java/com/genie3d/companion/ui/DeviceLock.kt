@@ -7,9 +7,13 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -17,41 +21,53 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.genie3d.companion.core.network.reconnectExpired
 
-class DeviceLock(private val activity: Activity) {
+class DeviceLock(
+    private val activity: Activity,
+    hasSavedDesktop: Boolean,
+    private val authorizationChanged: () -> Unit,
+) {
     private val preferences = activity.getSharedPreferences("companion_device_lock", Context.MODE_PRIVATE)
     private val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
         BiometricManager.Authenticators.DEVICE_CREDENTIAL
     private var request: CancellationSignal? = null
 
-    var enabled by mutableStateOf(preferences.getBoolean("enabled", false))
+    var enabled by mutableStateOf(!preferences.getBoolean("reconnect_opt_out", false))
         private set
-    var locked by mutableStateOf(enabled)
+    var locked by mutableStateOf(
+        enabled && hasSavedDesktop && reconnectExpired(preferences.getLong("backgrounded_at", 0L))
+    )
         private set
     var authenticating by mutableStateOf(false)
         private set
     var feedback by mutableStateOf<String?>(null)
         private set
 
+    fun background() {
+        preferences.edit().putLong("backgrounded_at", if (locked) 0L else System.currentTimeMillis()).apply()
+    }
+
+    fun foreground(hasSavedDesktop: Boolean) {
+        val backgroundedAt = preferences.getLong("backgrounded_at", 0L)
+        preferences.edit().remove("backgrounded_at").apply()
+        if (hasSavedDesktop && backgroundedAt != 0L && reconnectExpired(backgroundedAt)) lock()
+    }
+
     fun lock() {
-        if (enabled) {
+        if (enabled && !locked) {
             feedback = null
             locked = true
+            authorizationChanged()
         }
     }
 
-    fun turnOff() {
-        if (locked) return
-        preferences.edit().putBoolean("enabled", false).apply()
-        enabled = false
-        feedback = null
-    }
-
-    fun verify() {
+    fun verify(turnOff: Boolean = false) {
         if (authenticating) return
         val manager = activity.getSystemService(BiometricManager::class.java)
         when (manager?.canAuthenticate(authenticators)) {
@@ -71,7 +87,7 @@ class DeviceLock(private val activity: Activity) {
         val signal = CancellationSignal()
         request = signal
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle(if (locked) "Unlock Genie3D Companion" else "Set up Companion device lock")
+            .setTitle(if (locked) "Verify to reconnect" else "Enable reconnect verification")
             .setAllowedAuthenticators(authenticators)
             .build()
         prompt.authenticate(signal, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
@@ -79,11 +95,10 @@ class DeviceLock(private val activity: Activity) {
                 if (request !== signal) return
                 request = null
                 authenticating = false
-                if (!enabled) {
-                    preferences.edit().putBoolean("enabled", true).apply()
-                    enabled = true
-                }
+                preferences.edit().putBoolean("reconnect_opt_out", turnOff).apply()
+                enabled = !turnOff
                 locked = false
+                authorizationChanged()
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -105,16 +120,35 @@ class DeviceLock(private val activity: Activity) {
 
 @Composable
 fun DeviceLockScreen(deviceLock: DeviceLock) {
+    var optOut by rememberSaveable { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
         ) {
-            Text("Companion is locked", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text("Verify to reconnect", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
             Text("Use your device’s screen lock to continue.", textAlign = TextAlign.Center)
-            Button(onClick = deviceLock::verify, enabled = !deviceLock.authenticating) {
-                Text("Unlock Companion")
+            Button(onClick = { deviceLock.verify() }, enabled = !deviceLock.authenticating) {
+                Text("Verify device")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = optOut,
+                    onCheckedChange = { optOut = it },
+                    enabled = !deviceLock.authenticating,
+                    colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.error),
+                )
+                Text(
+                    "I don’t want to be bothered, I don’t care about security",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (optOut) {
+                OutlinedButton(onClick = { deviceLock.verify(turnOff = true) }, enabled = !deviceLock.authenticating) {
+                    Text("Verify and turn off future checks")
+                }
             }
             deviceLock.feedback?.let { Text(it, textAlign = TextAlign.Center) }
         }

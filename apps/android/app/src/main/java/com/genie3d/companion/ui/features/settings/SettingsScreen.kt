@@ -298,15 +298,14 @@ fun SettingsScreen(
         if (deviceLock != null) {
             ObsidianGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Device lock", style = MaterialTheme.typography.titleMedium)
+                    Text("Reconnect verification", style = MaterialTheme.typography.titleMedium)
                     if (deviceLock.enabled) {
-                        Text("Companion locks when you leave it.")
+                        Text("Verify after 15 minutes away or when the connection expires.")
                         Button(onClick = deviceLock::lock) { Text("Lock now") }
-                        OutlinedButton(onClick = deviceLock::turnOff) { Text("Turn off device lock") }
                     } else {
                         Text("Use your device’s screen lock to open Companion.")
-                        Button(onClick = deviceLock::verify, enabled = !deviceLock.authenticating) {
-                            Text("Set up device lock")
+                        Button(onClick = { deviceLock.verify() }, enabled = !deviceLock.authenticating) {
+                            Text("Enable reconnect verification")
                         }
                     }
                     deviceLock.feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

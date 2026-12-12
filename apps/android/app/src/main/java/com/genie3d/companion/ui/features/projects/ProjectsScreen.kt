@@ -108,6 +108,7 @@ fun ProjectsScreen(
     onFetchMedia: (kind: String, query: String?) -> Unit,
     onStageMedia: (WorkspaceMediaItem) -> Unit,
     modifier: Modifier = Modifier,
+    mediaOnly: Boolean = false,
 ) {
     var selectedMediaKind by rememberSaveable { mutableStateOf("all") }
     var mediaSearchQuery by rememberSaveable { mutableStateOf("") }
@@ -157,41 +158,43 @@ fun ProjectsScreen(
                     }
                 }
 
-                item(key = "projects_section_title") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Desktop Projects (${projects.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = GenieTokens.TextPrimary,
-                        )
-                    }
-                }
-
-                if (projects.isEmpty()) {
-                    item(key = "projects_empty") {
-                        ObsidianGlassCard(modifier = Modifier.fillMaxWidth()) {
+                if (!mediaOnly) {
+                    item(key = "projects_section_title") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = "No synced desktop projects yet. Connect to your desktop or create a new project.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GenieTokens.TextMuted,
+                                text = "Desktop Projects (${projects.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GenieTokens.TextPrimary,
                             )
                         }
                     }
-                } else {
-                    items(projects, key = { "proj_${it.id}" }) { project ->
-                        ProjectSummaryRow(
-                            project = project,
-                            onClick = { onSelectProject(project) },
-                            onOpen = { onOpenProject(project.id) },
-                        )
-                    }
-                }
 
+                    if (projects.isEmpty()) {
+                        item(key = "projects_empty") {
+                            ObsidianGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "No synced desktop projects yet. Connect to your desktop or create a new project.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = GenieTokens.TextMuted,
+                                )
+                            }
+                        }
+                    } else {
+                        items(projects, key = { "proj_${it.id}" }) { project ->
+                            ProjectSummaryRow(
+                                project = project,
+                                onClick = { onSelectProject(project) },
+                                onOpen = { onOpenProject(project.id) },
+                            )
+                        }
+                    }
+
+                }
                 item(key = "media_section_header") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Spacer(modifier = Modifier.height(4.dp))

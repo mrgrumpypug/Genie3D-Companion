@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 // Fixed app-owned assets only. The native UI, camera and encrypted Keystore remain native.
 object PeerTransport {
     private var webView: WebView? = null
+    @Volatile private var locked = false
     private val ready = CompletableDeferred<Unit>()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
     @Volatile
@@ -82,7 +83,7 @@ object PeerTransport {
                             "https_cancel" -> post { httpsTasks.remove(value.getString("id"))?.cancel() }
                             "https" -> post {
                                 val requestId = value.getString("id")
-                                if (httpsTasks.size < 16 && !httpsTasks.containsKey(requestId)) {
+                                if (!locked && httpsTasks.size < 16 && !httpsTasks.containsKey(requestId)) {
                                     httpsTasks[requestId] = httpsScope.launch {
                                         var result = JSONObject()
                                         var failure = ""
@@ -120,11 +121,26 @@ object PeerTransport {
         }
     }
 
+    fun setLocked(value: Boolean) {
+        val changed = locked != value
+        locked = value
+        if (!changed || !value) return
+        httpsScope.launch {
+            httpsTasks.values.forEach { it.cancel() }
+            httpsTasks.clear()
+            pending.values.forEach { it.completeExceptionally(IllegalStateException("Verify your device to reconnect.")) }
+            pending.clear()
+            if (ready.isCompleted) webView?.evaluateJavascript("window.geniePeer.execute({action: 'lock'})", null)
+        }
+    }
+
     suspend fun execute(
         context: Context,
         request: JSONObject,
         number: ((String) -> Unit)? = null
     ): JSONObject {
+        val allowedWhileLocked = request.optString("action") == "forget"
+        check(!locked || allowedWhileLocked) { "Verify your device to reconnect." }
         initialize(context)
         withTimeout(25000) { ready.await() }
         val id = UUID.randomUUID().toString()
@@ -132,6 +148,7 @@ object PeerTransport {
         pending[id] = response
         try {
             withContext(Dispatchers.Main) {
+                check(!locked || allowedWhileLocked) { "Verify your device to reconnect." }
                 if (request.optString("action") == "pair") onNumber = number
                 request.put("id", id)
                 webView!!.evaluateJavascript(

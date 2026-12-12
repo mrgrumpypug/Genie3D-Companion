@@ -492,7 +492,8 @@ object RemotePairingClient {
         file: File,
         name: String,
         uploadId: String = UUID.randomUUID().toString(),
-        compressionMetadata: UploadCompressionMetadata? = null
+        compressionMetadata: UploadCompressionMetadata? = null,
+        saveToLibrary: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
         val record = load() ?: error("Pair this phone again.")
         require(file.length() in 1..33554432L) { "Image must be at most 32 MiB." }
@@ -503,12 +504,14 @@ object RemotePairingClient {
                 .put("record", record.getJSONObject("peerRecord"))
                 .put("bytes", b64(file.readBytes()))
                 .put("name", name)
+            if (saveToLibrary) payload.put("destination", "library")
             attachCompressionMetadata(payload, compressionMetadata)
             val receipt = PeerTransport.execute(context, payload)
             val transfer = receipt.optString("transfer", "")
             check(transfer.isNotEmpty()) { "Desktop did not verify this photo." }
             return@withContext transfer
         }
+        check(!saveToLibrary) { "Pair with the current Genie3D desktop to upload to the Library." }
         val bytes = file.readBytes()
         val transfer = UUID.randomUUID().toString()
         val mime = when {

@@ -236,7 +236,7 @@ private fun TransferItemCard(
         TransferStatus.PAUSED -> "Paused"
         TransferStatus.CANCELLED -> "Cancelled"
         TransferStatus.IMPORTING -> "Importing on desktop…"
-        TransferStatus.UPLOADED_AND_VERIFIED -> "Uploaded & Verified"
+        TransferStatus.UPLOADED_AND_VERIFIED -> if (item.saveToLibrary) "Saved to Library" else "Uploaded & Verified"
         TransferStatus.FAILED -> "Failed"
     }
 

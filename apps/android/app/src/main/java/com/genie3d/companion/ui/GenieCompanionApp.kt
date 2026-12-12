@@ -16,7 +16,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.genie3d.companion.core.media.Preview3DCache
-import com.genie3d.companion.core.model.TransferStatus
 import com.genie3d.companion.core.model.WorkspaceMediaItem
 import com.genie3d.companion.core.network.DesktopWorkspaceService
 import com.genie3d.companion.core.network.NetworkService
@@ -24,7 +23,6 @@ import com.genie3d.companion.core.network.RemotePairingClient
 import com.genie3d.companion.core.storage.KeystoreHelper
 import com.genie3d.companion.ui.adaptive.AdaptiveCompanionShell
 import com.genie3d.companion.ui.adaptive.CompanionDestination
-import com.genie3d.companion.ui.features.capture.CaptureScreen
 import com.genie3d.companion.ui.features.projects.ProjectsScreen
 import com.genie3d.companion.ui.features.settings.SettingsScreen
 import com.genie3d.companion.ui.features.transfers.TransfersScreen
@@ -38,7 +36,6 @@ import org.json.JSONObject
 @Composable
 fun GenieCompanionApp(
     keystoreHelper: KeystoreHelper? = null,
-    onStartCapture: () -> Unit = {},
     deviceLock: DeviceLock? = null,
 ) {
     val context = LocalContext.current
@@ -67,15 +64,17 @@ fun GenieCompanionApp(
 
     var selectedDestination by rememberSaveable { mutableStateOf(CompanionDestination.WORKSPACE) }
 
-    val captureGalleryLauncher = rememberLauncherForActivityResult(
+    val libraryGalleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetMultipleContents()
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        selectedDestination = CompanionDestination.ACTIVITY
         scope.launch {
             val errorMsg = enqueueGalleryUris(
                 context = context,
                 uris = uris,
                 keystoreHelper = resolvedKeystoreHelper,
+                saveToLibrary = true,
             )
             if (!errorMsg.isNullOrBlank()) {
                 snackbarHostState.showSnackbar(errorMsg)
@@ -126,13 +125,15 @@ fun GenieCompanionApp(
 
     AdaptiveCompanionShell(
         selectedDestination = selectedDestination,
-        onSelectDestination = { destination ->
-            selectedDestination = destination
-            if (destination == CompanionDestination.CAPTURE) {
-                onStartCapture()
+        onSelectDestination = { selectedDestination = it },
+        onUploadToLibrary = {
+            if (currentDesktop?.remote == true) {
+                libraryGalleryLauncher.launch("image/*")
+            } else {
+                selectedDestination = CompanionDestination.SETTINGS
+                scope.launch { snackbarHostState.showSnackbar("Pair a computer to upload to its Library.") }
             }
         },
-        uploadQueue = uploadQueue,
         snackbarHostState = snackbarHostState,
         miniPlayer = { isCompact ->
             GenerationMiniPlayer(
@@ -172,10 +173,6 @@ fun GenieCompanionApp(
                         connectionState = connectionState,
                         currentDesktop = currentDesktop,
                         mediaItems = mediaItems,
-                        onCapture = {
-                            selectedDestination = CompanionDestination.CAPTURE
-                            onStartCapture()
-                        },
                         onNavigateToSettings = {
                             selectedDestination = CompanionDestination.SETTINGS
                         },
@@ -194,25 +191,9 @@ fun GenieCompanionApp(
                     )
                 }
 
-                CompanionDestination.CAPTURE -> {
-                    CaptureScreen(
-                        photoCount = uploadQueue.count { it.status != TransferStatus.CANCELLED },
-                        onPhotoCaptured = { file, frameMeta, compressionMeta ->
-                            networkService.enqueuePhoto(
-                                file = file,
-                                filename = frameMeta.filename,
-                                metadata = frameMeta,
-                                compressionMetadata = compressionMeta,
-                            )
-                        },
-                        onPickGallery = {
-                            captureGalleryLauncher.launch("image/*")
-                        },
-                    )
-                }
-
-                CompanionDestination.PROJECTS -> {
+                CompanionDestination.PROJECTS, CompanionDestination.MEDIA -> {
                     ProjectsScreen(
+                        mediaOnly = selectedDestination == CompanionDestination.MEDIA,
                         workspace = workspace,
                         projects = projects,
                         mediaItems = mediaItems,

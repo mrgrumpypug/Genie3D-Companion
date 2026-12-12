@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
@@ -115,7 +114,6 @@ fun OmniboxCard(
     onPromptChange: (String) -> Unit,
     onSavePrompt: () -> Unit,
     onDiscardPrompt: () -> Unit,
-    onTakePhoto: () -> Unit,
     onPickGallery: () -> Unit,
     onOpenDesktopMedia: () -> Unit,
     onOpenModelSheet: () -> Unit,
@@ -547,25 +545,16 @@ fun OmniboxCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Add to Workspace",
+                    text = "Add input",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = GenieTokens.TextPrimary,
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
                 AttachSheetRow(
-                    icon = Icons.Default.CameraAlt,
-                    title = "Camera",
-                    subtitle = "Capture single photos or 360° orbit scan",
-                    onClick = {
-                        showAttachSheet = false
-                        onTakePhoto()
-                    },
-                )
-                AttachSheetRow(
                     icon = Icons.Default.PhotoLibrary,
-                    title = "Photo Library",
-                    subtitle = "Choose photos compressed to 1600px by default",
+                    title = "Photos or files",
+                    subtitle = "Choose images to add to the workspace",
                     onClick = {
                         showAttachSheet = false
                         onPickGallery()

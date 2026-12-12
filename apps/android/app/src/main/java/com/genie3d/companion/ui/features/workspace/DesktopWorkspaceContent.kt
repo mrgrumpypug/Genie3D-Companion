@@ -94,6 +94,7 @@ internal suspend fun enqueueGalleryUris(
     context: Context,
     uris: List<Uri>,
     keystoreHelper: KeystoreHelper,
+    saveToLibrary: Boolean = false,
 ): String? = withContext(Dispatchers.IO) {
     val quality = keystoreHelper.loadPhotoUploadQuality()
     for (uri in uris.take(MAX_UPLOAD_QUEUE_ITEMS)) {
@@ -139,6 +140,7 @@ internal suspend fun enqueueGalleryUris(
                 filename = displayName,
                 metadata = frameMeta,
                 compressionMetadata = prepared.metadata,
+                saveToLibrary = saveToLibrary,
             )
         } catch (error: Exception) {
             return@withContext error.message ?: "Photo import failed."
@@ -181,7 +183,6 @@ fun DesktopWorkspaceContent(
     connectionState: ConnectionState,
     currentDesktop: PairedDesktop?,
     mediaItems: List<WorkspaceMediaItem>,
-    onCapture: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onFetchMedia: (kind: String, query: String?) -> Unit,
     onStageMedia: (WorkspaceMediaItem) -> Unit,
@@ -393,7 +394,6 @@ fun DesktopWorkspaceContent(
                         promptRevision = currentWorkspace.revision
                         dirty = false
                     },
-                    onTakePhoto = onCapture,
                     onPickGallery = { galleryLauncher.launch("image/*") },
                     onOpenDesktopMedia = {
                         showMediaSheet = true
@@ -586,8 +586,7 @@ fun DesktopWorkspaceContent(
                             promptRevision = currentWorkspace.revision
                             dirty = false
                         },
-                        onTakePhoto = onCapture,
-                        onPickGallery = { galleryLauncher.launch("image/*") },
+                            onPickGallery = { galleryLauncher.launch("image/*") },
                         onOpenDesktopMedia = {
                             showMediaSheet = true
                             onFetchMedia("all", null)

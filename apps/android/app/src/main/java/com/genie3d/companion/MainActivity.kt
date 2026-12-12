@@ -1,14 +1,13 @@
 package com.genie3d.companion
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import com.genie3d.companion.core.network.NetworkService
 import com.genie3d.companion.core.network.RemotePairingClient
 import com.genie3d.companion.core.storage.KeystoreHelper
@@ -19,27 +18,23 @@ import com.genie3d.companion.ui.theme.Genie3DTheme
 
 class MainActivity : ComponentActivity() {
     private lateinit var deviceLock: DeviceLock
-    private val requestCameraPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { _: Boolean ->
-        // Camera permission result handled by CaptureScreen / SettingsScreen state
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        deviceLock = DeviceLock(this)
-
         RemotePairingClient.initialize(this)
-
+        val network = NetworkService.shared
         val keystoreHelper = KeystoreHelper(this)
-        NetworkService.shared.configurePersistence(keystoreHelper)
-        NetworkService.shared.registerNetworkMonitor(this)
-        keystoreHelper.loadDesktop()?.let { desktop ->
-            NetworkService.shared.setDesktop(desktop)
+        val desktop = keystoreHelper.loadDesktop()
+        deviceLock = DeviceLock(this, desktop != null, ::applyConnectionAuthorization)
+        network.authorizeDesktopConnection(!deviceLock.locked, deviceLock.enabled)
+        network.configurePersistence(keystoreHelper)
+        network.registerNetworkMonitor(this)
+        desktop?.let { network.setDesktop(it) }
+        lifecycleScope.launch {
+            network.needsReconnectVerification.collect { required ->
+                if (required) deviceLock.lock()
+            }
         }
-
-        if (!deviceLock.locked) checkCameraPermission()
 
         setContent {
             Genie3DTheme {
@@ -50,7 +45,6 @@ class MainActivity : ComponentActivity() {
                     shellState.SaveableStateProvider("companion-shell") {
                         GenieCompanionApp(
                             keystoreHelper = keystoreHelper,
-                            onStartCapture = { checkCameraPermission() },
                             deviceLock = deviceLock,
                         )
                     }
@@ -59,8 +53,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        deviceLock.foreground(NetworkService.shared.currentDesktop.value != null)
+        applyConnectionAuthorization()
+    }
+
     override fun onStop() {
-        deviceLock.lock()
+        deviceLock.background()
+        NetworkService.shared.markBackgrounded()
         super.onStop()
     }
 
@@ -70,9 +71,9 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun checkCameraPermission() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+    private fun applyConnectionAuthorization() {
+        val network = NetworkService.shared
+        network.authorizeDesktopConnection(!deviceLock.locked, deviceLock.enabled)
+        if (!deviceLock.locked && !network.connectionState.value.isConnected) network.startConnection()
     }
 }
