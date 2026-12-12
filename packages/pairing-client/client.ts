@@ -643,7 +643,7 @@ async function peerRpcCommand(device: RemoteDevice, id: string, command: Record<
 export async function uploadRemote(device: RemoteDevice, file: File, progress?: (percent: number) => void, options: UploadOptions = {}): Promise<{ transfer: string }> {
   const { signal } = options;
   const saveToLibrary = options.destination === 'library';
-  const directOnly = saveToLibrary || options.directOnly === true;
+  const directOnly = options.directOnly === true;
   signal?.throwIfAborted();
   if (!file.size || file.size > MAX_IMAGE || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP image up to 32 MiB.');
   const bytes = new Uint8Array(await file.arrayBuffer());

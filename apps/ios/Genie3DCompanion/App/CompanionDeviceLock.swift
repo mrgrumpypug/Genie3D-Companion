@@ -35,10 +35,11 @@ final class CompanionDeviceLock: ObservableObject {
         }
         #endif
         self.defaults = defaults
-        enabled = !defaults.bool(forKey: Self.optOutKey)
+        let requiresVerification = !defaults.bool(forKey: Self.optOutKey)
+        enabled = requiresVerification
         let hasSavedComputer = defaults.data(forKey: "saved_desktop") != nil
         let backgroundedAt = defaults.object(forKey: Self.backgroundKey) as? Date
-        locked = enabled && hasSavedComputer && CompanionReconnectSession.expired(since: backgroundedAt, now: now)
+        locked = requiresVerification && hasSavedComputer && CompanionReconnectSession.expired(since: backgroundedAt, now: now)
     }
 
     func didEnterBackground() {
