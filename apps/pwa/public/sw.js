@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'genie3d-pwa-alpha-';
 const CACHE_SCOPE = ':' + self.registration.scope;
-const CACHE_NAME = CACHE_PREFIX + 'v1' + CACHE_SCOPE;
+const CACHE_NAME = CACHE_PREFIX + 'v2' + CACHE_SCOPE;
 
 function resolveScoped(relPath) {
   return new URL(relPath, self.registration.scope).toString();
@@ -12,7 +12,11 @@ const CORE_SHELL_PATHS = [
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
+  './icon-maskable-192.png',
+  './icon-maskable-512.png',
+  './favicon-16.png',
   './favicon-32.png',
+  './favicon-48.png',
   './apple-touch-icon.png',
 ];
 
